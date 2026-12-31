@@ -1,0 +1,24 @@
+{
+  "name": "daily-planner-custom",
+  "version": "0.34.1",
+  "private": true,
+  "description": "Threadmark for Obsidian: Record Studio and Threadmark Timeline",
+  "scripts": {
+    "build": "node suite/build.cjs",
+    "test": "node suite/verify.cjs"
+  },
+  "dependencies": {
+    "@date-fns/tz": "1.5.0",
+    "ical.js": "2.2.1",
+    "ko-chrono": "0.6.0",
+    "pretendard": "1.3.9",
+    "vanilla-picker": "^2.12.3"
+  },
+  "devDependencies": {
+    "acorn": "8.19.2",
+    "esbuild": "^0.28.2",
+    "fflate": "0.8.2",
+    "jsdom": "^31.3.0",
+    "terser": "5.39.0"
+  }
+}

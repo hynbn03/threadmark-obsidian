@@ -1,0 +1,113 @@
+.rs-ex-hub {
+  max-width: 880px;
+  margin: auto;
+  padding: 22px 26px;
+  overflow-wrap: anywhere;
+}
+.rs-ex-hub .rs-header { margin-bottom: 14px; flex-wrap: wrap; }
+.rs-ex-hub .rs-header h2 { font-size: 19px; }
+.rs-ex-search {
+  padding: 3px 6px 3px 12px;
+  color: var(--rs-dim);
+  background: var(--background-secondary);
+  border: 1px solid var(--rs-rule);
+  border-radius: 7px;
+  margin-bottom: 10px;
+}
+.rs-ex-search:focus-within { border-color: var(--interactive-accent); box-shadow: 0 0 0 2px var(--rs-tint); }
+.rs-ex-search input[type=search] {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  padding: 0;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+}
+.rs-ex-search input::-webkit-search-cancel-button { display: none; }
+.rs-ex-bar, .rs-ex-tools { flex-wrap: wrap; gap: 4px; }
+.rs-ex-hub button.rs-action {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  height: auto;
+  min-height: 34px;
+  padding: 5px 8px;
+  line-height: 1.5;
+}
+.rs-ex-hub button.rs-action > span { min-width: 0; }
+.rs-ex-hub button.rs-action > span:first-child { flex: none; }
+.rs-ex-hub button:disabled { opacity: .55; cursor: default; }
+.rs-ex-context:not(:empty) { margin-top: 12px; }
+.rs-ex-crumbs { gap: 0; }
+.rs-ex-crumbs button.rs-action[aria-current] { opacity: 1; color: var(--text-normal); font-weight: 650; }
+.rs-ex-status, .rs-ex-pages {
+  padding: 14px 6px 9px;
+  font-size: 12px;
+  color: var(--rs-dim);
+}
+.rs-ex-empty { padding: 32px 0; text-align: center; font-size: 14px; }
+.rs-ex-row {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) auto;
+  align-items: center;
+  gap: 4px;
+  border-top: 1px solid var(--rs-rule);
+  padding: 6px 0;
+}
+.rs-ex-row.rs-ex-folder { grid-template-columns: 28px minmax(0,1fr); }
+.rs-ex-row .rs-ex-tools { grid-column: 1/-1; justify-content: flex-end; gap: 3px; padding: 2px; }
+.rs-ex-row:has(> button[data-action=actions][aria-expanded=true]) {
+  background: var(--rs-wash); box-shadow: inset 2px 0 var(--rs-key);
+}
+.rs-ex-folder > .rs-ex-open strong { font-weight: 650; }
+.rs-ex-branch:focus-within { border-color: var(--rs-key); }
+.rs-ex-branch {
+  grid-column: 1/-1;
+  padding-inline-start: 8px;
+  margin-inline-start: 9px;
+  border-inline-start: 1px solid var(--rs-rule);
+  min-width: 0;
+}
+.rs-ex-branch .rs-ex-branch .rs-ex-branch { margin-inline-start: 2px; padding-inline-start: 2px; }
+.rs-ex-hub .rs-ex-folder > button.rs-ex-open { padding-inline-start: 0; }
+.rs-ex-folder > .rs-ex-open .rs-ex-copy { flex: 1; gap: 8px; grid-template-columns: minmax(0,1fr) auto; align-items: baseline; }
+.rs-ex-total { padding-inline-end: 3px; color: var(--rs-dim); font-variant-numeric: tabular-nums; }
+.rs-ex-hub .rs-ex-row > button[data-action=expand] { padding-inline: 3px; }
+.rs-ex-hub .rs-ex-row > button.rs-flagged { color: var(--rs-key); }
+.rs-ex-row > button[aria-expanded=true] { background: var(--rs-wash); }
+.rs-ex-branch .rs-ex-empty { display: block; padding: 4px 10px; }
+.rs-ex-center {
+  border: none;
+  border-inline-start: 3px solid var(--rs-key);
+  background: var(--rs-tint);
+  padding-inline: 5px;
+  margin-bottom: 10px;
+}
+.rs-ex-row button.rs-ex-open {
+  width: 100%;
+  text-align: start;
+  justify-content: flex-start;
+  align-items: flex-start;
+  gap: 10px;
+}
+.rs-ex-open > span:first-child { margin-top: 3px; color: var(--rs-key); }
+.rs-ex-open > span.rs-ex-copy {
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  gap: 2px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: keep-all;
+  font-size: 12px;
+}
+.rs-ex-copy strong { font-size: 14px; color: var(--text-normal); font-weight: 520; }
+.rs-ex-edge { color: var(--rs-key); font-weight: 600; }
+.rs-ex-pages { justify-content: center; gap: 12px; }
+@container (max-width: 480px) {
+  .rs-ex-hub { padding: 14px 10px; }
+  .rs-ex-row { gap: 0; padding-block: 3px; }
+  .rs-ex-tools { justify-content: flex-end; }
+  .rs-ex-hub button.rs-action { gap: 5px; padding-inline: 6px; }
+  .rs-ex-tools button.rs-action { min-width: 38px; min-height: 38px; justify-content: center; }
+}

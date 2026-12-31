@@ -1,0 +1,103 @@
+const { setIcon, Notice } = require("obsidian");
+const motionModes={standard:"기본",minimal:"최소",off:"끄기"};
+
+// One animation per viewport, only on navigation, never on index refresh.
+const entries=new WeakMap();
+function revealList(el,direction=0,fade=false) {
+  const doc=el.ownerDocument;
+  entries.get(el)?.cancel();
+  const media=doc.defaultView.matchMedia("(prefers-reduced-motion: no-preference)");
+  if(doc.body.dataset.rsMotion!=="standard" || !media.matches)return;
+  const from=direction ? "translateX("+direction*5+"px)" : "translateY(3px)";
+  const frames=fade?[{opacity:.78},{opacity:1}]:[{opacity:.72,transform:from},{opacity:1,transform:"none"}];
+  const motion=el.animate(frames,{id:"rs-navigate",duration:fade?120:150,easing:"cubic-bezier(.2,.8,.25,1)"});
+  const stop=()=>motion.cancel();
+  media.addEventListener("change",stop,{once:true});
+  motion.onfinish=motion.oncancel=()=>media.removeEventListener("change",stop);
+  entries.set(el,motion);
+}
+
+function savedNotice(text,host) {
+  const doc=host?.ownerDocument;
+  if(!doc?.defaultView || doc.defaultView.closed) return new Notice(text);
+  const fragment=doc.createDocumentFragment();
+  const message=fragment.appendChild(doc.createElement("span"));
+  message.className="rs-saved";
+  glyph(message,"check");
+  message.createSpan({text});
+  new Notice(fragment);
+}
+// Cache inert glyphs only. Never retain a live control, callback or note text.
+const glyphs=new WeakMap();
+function glyph(parent,name,button=false) {
+  const doc=parent.ownerDocument;
+  if(!glyphs.has(doc)) glyphs.set(doc,new Map());
+  const icons=glyphs.get(doc);
+  const key=(button?"button:":"span:")+name;
+  return parent.appendChild(cached(icons,key,()=>{
+    const span=doc.createElement("span");
+    setIcon(span,name);
+    if(!button)return span;
+    const btn=doc.createElement("button");
+    btn.className="rs-action";
+    btn.type="button";
+    btn.append(span);
+    return btn;
+  },64).cloneNode(true));
+}
+
+function action(parent, icon, text, run, caption = "") {
+  const btn=glyph(parent,icon,true);
+  btn.ariaLabel=btn.title=text;
+  if (caption) btn.createSpan({ text:caption });
+  btn.onclick = run;
+  return btn;
+}
+function badge(parent, type) {
+  const el = parent.createSpan({ cls:"rs-kind" });
+  el.style.setProperty("--ink", type.color);
+  glyph(el,type.icon);
+  el.createSpan({ text:type.name });
+}
+function field(parent, def, value = "") {
+  const label = parent.createEl("label", { cls:"rs-field" });
+  label.createSpan({ text:def.label });
+  const long = def.type === "long";
+  if (long) label.addClass("rs-full");
+  const el = label.createEl(long ? "textarea" : def.type === "select" ? "select" : "input");
+  if (el.tagName === "SELECT") {
+    el.createEl("option",{ text:"선택 안 함", value:"" });
+    const options = [...(def.options || [])];
+    if (value && !options.includes(value)) options.push(value);
+    options.forEach(text => el.createEl("option", { text, value:text }));
+  } else {
+    if (!long) el.type = def.type || "text";
+    if (el.type === "number") el.step = "any";
+    el.placeholder = def.placeholder || "";
+  }
+  el.value = value;
+  if (el.value !== value && value) { el.type = "text"; el.value = value; }
+  return el;
+}
+const strip = (parent, cls="") => parent.createDiv(("rs-line "+cls).trim());
+// Scope each cache to a snapshot; never retain an unbounded search history.
+function cached(cache,key,create,limit=12) {
+  if(cache.has(key))return cache.get(key);
+  const result=create();
+  if(cache.size>=limit)cache.delete(cache.keys().next().value);
+  cache.set(key,result);
+  return result;
+}
+function choice(root,label,items,current) {
+  const el=root.createEl("select",{cls:"dropdown",attr:{"aria-label":label,title:label}});
+  for(const [value,text] of Object.entries(items))el.createEl("option",{value,text});
+  el.value=current;
+  if(el.selectedIndex<0)el.selectedIndex=0;
+  return el;
+}
+function footer(root) {
+  const scroll=root.createDiv("rs-scroll");
+  while(root.firstChild!==scroll) scroll.appendChild(root.firstChild);
+  return strip(root,"rs-foot");
+}
+module.exports = { strip, action, badge, field, footer, motionModes, revealList, savedNotice, cached, choice };

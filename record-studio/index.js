@@ -1,0 +1,377 @@
+const { Plugin, Notice } = require("obsidian");
+const { motionModes } = require("./ui");
+const { RecordStore, enqueue, whenIdle } = require("./store");
+const { preferences,settingsPatch,afterSave } = require("./preferences");
+const {Recovery}=require("./recovery");
+const {RecoveryDialog}=require("./recovery-dialog");
+const { inherit } = require("./context");
+const { templates, extensions } = require("./templates");
+const { capture, presetFields, initialFilter, catalogOrder } = require("./model");
+const { Edit, Picker, LinkPicker } = require("./forms");
+const { Manager, Builder } = require("./studio");
+const { VIEW, Library } = require("./library");
+const { EXPLORE, Explorer } = require("./explorer");
+const { registerPlanner } = require("./planner");
+const { enhance } = require("./specialties");
+const {observe,attach,linkFor,inspect}=require("./links");
+const builtins=[templates[0],...extensions,...templates.slice(1)].map(enhance);
+
+module.exports = class Studio extends Plugin {
+  async onload() {
+    this.views = new Set();
+    this.openEdits=new Set();
+    this.recovery=new Recovery(this.app,message=>new Notice(message,10000));
+    this.drafts=this.recovery.drafts();
+    const flush=()=>{
+      for(const view of [...this.openEdits,...this.views]) view.checkpoint?.();
+    };
+    this.registerDomEvent(window,"pagehide",flush);
+    this.registerDomEvent(document,"visibilitychange",()=>{if(document.hidden) flush();});
+    this.register(()=>{
+      flush();
+      for(const edit of this.openEdits) edit.close();
+    });
+    this.managers = new Set();
+    this.commandsByKind = new Map();
+    this.store = new RecordStore(this.app.vault);
+    this.rows = [];
+    this.changes = new Set();
+    try {
+      this.loadedData=await this.loadData();
+      this.prefs=preferences(this.loadedData,builtins);
+    }
+    catch {
+      this.settingsBlocked=true;
+      this.prefs=preferences(null,builtins);
+      new Notice("기록실 설정을 읽지 못했습니다. 덮어쓰기를 막기 위해 읽기 전용으로 열었습니다. data.json을 확인하고 플러그인을 다시 켜세요.",12000);
+    }
+    const documents=new Set([document]);
+    this.app.workspace.iterateAllLeaves?.(leaf=>{
+      const doc=leaf.containerEl?.ownerDocument;
+      if(doc) documents.add(doc);
+    });
+    this.syncMotion=()=>{
+      const mode=this.prefs.motion;
+      for(const doc of documents){
+        doc.body.dataset.rsMotion=Object.hasOwn(motionModes,mode)?mode:"standard";
+        if(doc.body.dataset.rsMotion!=="standard"){
+          for(const animation of doc.getAnimations())if(animation.id==="rs-navigate")animation.cancel();
+        }
+      }
+    };
+    this.registerEvent(this.app.workspace.on("window-open",(_,win)=>{
+      documents.add(win.document);
+      this.syncMotion();
+    }));
+    this.registerEvent(this.app.workspace.on("window-close",(_,win)=>documents.delete(win.document)));
+    this.register(()=>{for(const doc of documents) delete doc.body.dataset.rsMotion;});
+    this.syncMotion();
+    this.catalog();
+    registerPlanner(this);
+    this.registerView(VIEW, leaf => new Library(leaf,this));
+    this.registerView(EXPLORE, leaf => new Explorer(leaf,this));
+    this.addRibbonIcon("folder-search","연결 탐색기",()=>this.openExplorer());
+    this.addRibbonIcon("library","기록실 열기",()=>this.open());
+    const command = (id,name,callback) => this.addCommand({id,name,callback});
+    command("open","기록실 열기",()=>this.open());
+    command("lab","분야 작업대 열기",async()=>{
+      await this.reload();
+      if(!this.stopped && !this.failed)require("./lab-view").openLab(this,this.rows);
+    });
+    command("explorer","연결 탐색기 열기",()=>this.openExplorer());
+    command("neighbors","현재 노트의 연결 탐색",()=>this.openExplorer(this.app.workspace.getActiveFile()?.path));
+    command("destination","여행지 기록",()=>this.edit(this.capture("","destination")));
+    this.registerEvent(this.app.workspace.on("file-menu",(menu,file)=>{
+      if (!file.extension) return;
+      menu.addItem(i=>i.setIcon("network").setTitle("연결 탐색기에서 보기").onClick(()=>this.openExplorer(file.path)));
+      menu.addItem(i=>i.setIcon("file-plus-2").setTitle("기록실 양식으로 연결").onClick(()=>this.linkedRecord(file)));
+    }));
+    command("new","빠른 메모",()=>this.edit(capture("")));
+    command("pick","양식을 골라 기록",()=>this.pick());
+    command("build","내 양식 만들기",()=>new Builder(this).open());
+    command("manager","양식 관리",()=>new Manager(this).open());
+    command("audit-sources","출처 점검",async()=>{
+      const library=await this.open();
+      this.sourcesDirty=true;
+      await this.reload();
+      library.change({...initialFilter(),audit:true});
+    });
+    command("review","복습할 기록 보기",()=>this.open("review"));
+    command("resume","초안 이어 쓰기",()=>this.resume());
+    command("recovery","초안 및 기기 저장본 관리",()=>this.recoveryDialog());
+    this.addCommand({id:"linked", name:"이 노트에서 수집한 기록",editorCallback:async(editor,view)=>{
+      if (!view.file) return;
+      const source = view.file.path;
+      const library = await this.open();
+      library.change({...initialFilter(),source});
+    }});
+    const fromSelection = (editor,view) => {
+      const text = editor.getSelection();
+      if (!text.trim()) return new Notice("기록할 부분을 선택하세요.");
+      const row = capture(text,"memo",view.file?.path);
+      row.body = text;
+      this.edit(view.file ? attach(row,view.file) : row,true);
+    };
+    this.addCommand({id:"clip", name:"선택문과 출처 기록", editorCallback:fromSelection});
+    this.addCommand({id:"insert-link",name:"기록 링크 삽입",editorCallback:async(editor,view)=>{
+      if (!view.file) return;
+      const picker=new LinkPicker(this,editor,view.file);
+      await this.reload();
+      if(this.failed || this.stopped) return;
+      picker.open();
+      return picker;
+    }});
+    this.registerEvent(this.app.workspace.on("editor-menu",(menu,editor,view)=>{
+      if (editor.getSelection().trim()) menu.addItem(item => item.setIcon("notebook-pen")
+        .setTitle("기록실에 선택문 저장").onClick(()=>fromSelection(editor,view)));
+    }));
+    const handle = (event,file,oldPath) => {
+      if(event==="rename"){
+        const follows=key=>key===oldPath||key.startsWith(oldPath+"/");
+        if(this.prefs.filePins.some(follows)) this.updateFromControl(({filePins})=>({
+          filePins:[...new Set(filePins.map(key=>follows(key)?file.path+key.slice(oldPath.length):key))]
+        }));
+      }
+      for(const edit of this.openEdits) {
+        if(edit.row.path && [file.path,oldPath].includes(edit.row.path) && !edit.saving) edit.externalChange();
+      }
+      if (!this.ready && !this.loading) return;
+      if(event!=="modify") this.sourcesDirty=true;
+      for (const path of [file.path,oldPath]) {
+        if (path==="기록실") this.full=true;
+        else if (typeof path==="string" && /^기록실\/[^/]+\.md$/i.test(path)) this.changes.add(path);
+      }
+      if ((this.full || this.changes.size || this.sourcesDirty) && !this.timer && (this.views.size || this.desks.size))
+        this.timer=setTimeout(()=>this.reload(),32);
+    };
+    for (const event of ["create","delete","modify","rename"]) this.registerEvent(this.app.vault.on(event,(file,old)=>handle(event,file,old)));
+    this.register(()=>{clearTimeout(this.timer);this.stopped=true;});
+    // Keep small libraries and very large vaults on demand. Never write a disk index.
+    this.app.workspace.onLayoutReady(()=>{
+      if(this.stopped || !window.requestIdleCallback)return;
+      const id=window.requestIdleCallback(()=>{
+        if(this.stopped || this.loading || this.ready || this.failed)return;
+        const files=this.app.vault.getAbstractFileByPath("기록실")?.children;
+        if(files?.length>=200 && files.length<=10000 &&
+          files.reduce((n,f)=>n+(f.stat?.size||0),0)<=32*1024*1024)void this.reload();
+      });
+      this.register(()=>window.cancelIdleCallback(id));
+    });
+  }
+  catalog() {
+    this.types = catalogOrder([...builtins,...this.prefs.custom],this.prefs.pins);
+    this.byId = new Map(this.types.map(t=>[t.id,t]));
+    const listed = new Set([...this.prefs.pins,...this.prefs.custom.map(t=>t.id)]);
+    if (this.prefs.legacyCommands) for (const t of templates) listed.add(t.id);
+    listed.delete("memo");
+    for (const [id,name] of this.commandsByKind) {
+      if (listed.has(id) && this.byId.get(id)?.name===name) continue;
+      this.removeCommand("new-"+id);
+      this.commandsByKind.delete(id);
+    }
+    for (const id of listed) if (this.byId.has(id) && !this.commandsByKind.has(id)) {
+      const {name} = this.byId.get(id);
+      this.addCommand({id:"new-"+id,name:name+" 작성",callback:()=>this.edit(this.capture("",id))});
+      this.commandsByKind.set(id,name);
+    }
+  }
+  kind(id) {
+    return this.byId.get(id) || {id,name:id,fields:[],color:"#978da6",icon:"file"};
+  }
+  ensureWritable() {
+    if(this.settingsBlocked) throw Error("읽기 전용입니다. 기록실 data.json을 복구한 뒤 다시 켜세요.");
+    if(this.stopped) throw Error("기록실이 종료되었습니다. 다시 열어 주세요.");
+  }
+  get preferenceQueue() {return whenIdle(this);}
+  update(patch) {
+    return enqueue(this,async()=>{
+      this.ensureWritable();
+      const values = typeof patch==="function" ? patch(this.prefs) : patch;
+      if(!values) return;
+      const raw=await this.loadData();
+      if(this.loadedData!=null && raw==null) throw Error("설정 파일이 사라져 저장을 중단했습니다.");
+      const external=JSON.stringify(raw)!==JSON.stringify(this.loadedData);
+      const remote=external ? preferences(raw,builtins) : this.prefs;
+      const next=settingsPatch(this.prefs,remote,values);
+      this.ensureWritable();
+      await this.saveData(next);
+      if(JSON.stringify(await this.loadData())!==JSON.stringify(next))
+        throw Error("저장 중 설정이 다시 변경됐습니다. 기록실을 다시 켜서 확인하세요.");
+      this.loadedData=next;
+      const motionChanged=this.prefs.motion!==next.motion;
+      this.prefs=next;
+      if(motionChanged) this.syncMotion();
+      if (values.custom || values.pins || external) this.catalog();
+      this.redraw();
+      for (const manager of this.managers) this.refreshView(manager);
+    });
+  }
+  async updateFromControl(patch) {
+    try {await this.update(patch);}
+    catch(e) {new Notice(e.message);return false;}
+    return true;
+  }
+  capture(text,type="memo",collection="") {
+    const row = capture(text,type);
+    row.fields = presetFields(this.kind(type));
+    if (collection && !row.tags.includes(collection)) row.tags.push(collection);
+    return row;
+  }
+  get draft() { return this.drafts.at(-1); }
+  recoveryDialog() {
+    const dialog=new RecoveryDialog(this);
+    dialog.open();
+    return dialog;
+  }
+  resume(row=this.draft) {
+    if(!row || !this.drafts.includes(row)) return new Notice("보관한 초안이 없습니다.");
+    const modal=this.edit(row,true);
+    this.drafts.splice(this.drafts.indexOf(row),1);
+    this.redraw();
+    return modal;
+  }
+  edit(row,dirty=false,openContext=false) {
+    const modal = new Edit(this,row,document.activeElement);
+    modal.dirty = dirty;
+    modal.openContext = openContext;
+    modal.open();
+    this.openEdits.add(modal);
+    if(dirty) modal.checkpoint();
+    return modal;
+  }
+  pick(collection="",filter={}) { new Picker(this,t=>this.edit(inherit(this.capture("",t.id,collection),filter))).open(); }
+  linkedRecord(file,type) {
+    if(!type) return new Picker(this,t=>this.linkedRecord(file,t)).open();
+    if(this.app.vault.getAbstractFileByPath(file.path)!==file) return new Notice("원본 파일을 다시 선택하세요.");
+    const row=this.capture("",type.id);
+    row.title=file.basename+" · "+type.name;
+    return this.editLinked(row,file);
+  }
+  editLinked(row,file) {
+    try { return this.edit(attach(row,file,linkFor(this.app,file))); }
+    catch(e) { new Notice(e.message); }
+  }
+  openSource(row) {
+    const issue=inspect(this.app.vault,row);
+    if(issue) return new Notice(issue+" · 편집창에서 출처를 확인하세요.");
+    return this.openNote(row.source);
+  }
+  async show(type) {
+    const ws=this.app.workspace;
+    const leaf=ws.getLeavesOfType(type)[0] || (type===EXPLORE && ws.getLeftLeaf(false)) || ws.getLeaf("tab");
+    if(leaf.view.getViewType()!==type) await leaf.setViewState({type,active:true});
+    await ws.revealLeaf(leaf);
+    return leaf.view;
+  }
+  async open(scope) {
+    const view=await this.show(VIEW);
+    if(scope) view.change({...initialFilter(),scope,sort:"review"});
+    else view.quick?.focus();
+    return view;
+  }
+  async openExplorer(path) {
+    const view=await this.show(EXPLORE);
+    if(path) await view.focusPath(path);
+    return view;
+  }
+  async openNote(path) {
+    const file = this.app.vault.getAbstractFileByPath(path);
+    if (!file?.extension) return new Notice("해당 파일을 찾을 수 없습니다.");
+    await this.app.workspace.getLeaf("tab").openFile(file);
+  }
+  refreshView(view,method="draw") {
+    try { view[method](); }
+    catch(error) {
+      console.error("[record-studio] view refresh failed",error);
+      if(!this.renderWarning) new Notice("화면 갱신 실패 · 해당 창을 다시 열어 주세요.");
+      this.renderWarning=true;
+    }
+  }
+  redraw() {
+    for (const view of this.views) this.refreshView(view);
+    for (const desk of this.desks) this.refreshView(desk,"refresh");
+  }
+  reload() {
+    clearTimeout(this.timer);
+    this.timer=null;
+    if(this.loading) return this.loading;
+    if(this.ready && !this.full && !this.sourcesDirty && !this.changes.size) return Promise.resolve();
+    this.loading=this.drain().catch(e=>{
+      this.full=true;
+      if(!this.stopped) {
+        this.failed=true;
+        new Notice("기록을 읽지 못했습니다. "+e.message);
+        this.redraw();
+      }
+    }).finally(()=>{this.loading=null;});
+    return this.loading;
+  }
+  async drain() {
+    // Events arriving during an asynchronous read belong to the next pass.
+    const warnings=this.store.warnings?.size;
+    let rows=this.rows;
+    if(!this.ready) this.full=true;
+    while(this.full || this.changes.size) {
+      const paths=[...this.changes];
+      this.changes.clear();
+      if(this.full) {
+        this.full=false;
+        rows=await this.store.list();
+      } else {
+        const changed=new Map(paths.map(path=>[path,null]));
+        for(const row of rows) if(changed.has(row.path)) changed.set(row.path,row);
+        const values=await this.store.batch(paths,false,changed);
+        paths.forEach((path,i)=>{
+          if(changed.get(path)===values[i]) changed.delete(path);
+          else changed.set(path,values[i]);
+        });
+        if(changed.size) rows=rows.filter(row=>!changed.has(row.path)).concat([...changed.values()].filter(Boolean));
+      }
+      if(this.stopped) return;
+    }
+    if(this.sourcesDirty || rows!==this.rows) {
+      this.sourcesDirty=false;
+      const prior=new Map();
+      if(rows!==this.rows) for(const r of this.rows) if(r.source) prior.set(r.path,r);
+      for(let i=0;i<rows.length;i++) {
+        const row=rows[i];
+        if(!row.source) continue;
+        const checked=observe(this.app.vault,row,prior.get(row.path));
+        if(checked!==row) {
+          if(rows===this.rows) rows=rows.slice();
+          rows[i]=checked;
+        }
+      }
+    }
+    if(!this.ready || this.failed || rows!==this.rows || warnings!==this.store.warnings?.size) {
+      this.failed=false;
+      this.ready=true;
+      this.rows=rows;
+      this.redraw();
+    }
+  }
+  async write(row,remember=true,check,depth) {
+    let saved;
+    this.ensureWritable();
+    try { saved = await this.store.save(row,()=>{this.ensureWritable();check?.();});
+      if(saved.source) saved=observe(this.app.vault,saved,check ? row : this.rows.find(r=>r.path===saved.path)); }
+    catch(e) {
+      if (/Record changed|no longer exists/.test(e.message)) {
+        this.changes.add(row.path);
+        void this.reload();
+        throw Object.assign(Error("원문이 변경됐습니다. 현재 파일을 확인하세요."),{conflict:true});
+      }
+      throw e;
+    }
+    this.recovery?.remember(saved);
+    if (this.loading) this.changes.add(saved.path);
+    this.rows=this.rows.filter(r=>r.path!==saved.path);
+    this.rows.unshift(saved);
+    this.redraw();
+    if (remember && (this.prefs.recent[0]!==saved.type || depth)) {
+      try { await this.update(prefs=>afterSave(prefs,saved.type,depth)); }
+      catch { new Notice("기록은 저장했지만 최근 양식 또는 표시 깊이는 갱신하지 못했습니다."); }
+    }
+    return saved;
+  }
+};
