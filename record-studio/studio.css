@@ -2200,6 +2200,12 @@ button.rs-home-form-add:hover {
   }
 }
 
+/* Windows Chromium dark-theme safeguard for any remaining native select */
+:is(.rs-view, .rs-dialog, .rs-doc-card) select option {
+  background-color: var(--background-primary);
+  color: var(--text-normal);
+}
+
 /* ===== No-code Task Panel (Home + Inline Doc Sheet) ===== */
 .rs-tp {
   display: flex;
@@ -2274,6 +2280,176 @@ button.rs-tp-ctx-btn.is-clean {
   color: var(--text-warning, var(--text-muted));
   border-color: color-mix(in srgb, var(--text-warning, #d97706) 35%, transparent);
   background: color-mix(in srgb, var(--text-warning, #d97706) 8%, transparent);
+}
+button.rs-tp-menu-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 24px;
+  padding: 0 7px 0 9px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--text-normal) 11%, transparent);
+  background: transparent;
+  box-shadow: none;
+  font-size: 11.5px;
+  font-weight: 520;
+  color: var(--rs-dim, var(--text-muted));
+  white-space: nowrap;
+  cursor: pointer;
+}
+button.rs-tp-menu-btn:hover:enabled {
+  background: var(--rs-hover, var(--background-modifier-hover));
+  color: var(--text-normal);
+}
+button.rs-tp-menu-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+button.rs-tp-menu-btn.is-filtered {
+  background: var(--rs-tint, color-mix(in srgb, var(--interactive-accent) 14%, transparent));
+  border-color: color-mix(in srgb, var(--interactive-accent) 45%, transparent);
+  color: var(--text-normal);
+  font-weight: 600;
+}
+.rs-tp-menu-caret {
+  display: inline-flex;
+  opacity: 0.72;
+}
+.rs-tp-menu-caret svg {
+  width: 12px;
+  height: 12px;
+}
+button.rs-tp-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  box-shadow: none;
+  color: var(--rs-dim, var(--text-muted));
+  cursor: pointer;
+}
+button.rs-tp-icon-btn:hover {
+  background: var(--rs-hover, var(--background-modifier-hover));
+  color: var(--text-normal);
+}
+button.rs-tp-icon-btn.is-active {
+  background: var(--rs-tint, color-mix(in srgb, var(--interactive-accent) 14%, transparent));
+  border-color: color-mix(in srgb, var(--interactive-accent) 40%, transparent);
+  color: var(--text-normal);
+}
+button.rs-tp-icon-btn svg {
+  width: 13px;
+  height: 13px;
+}
+.rs-tp-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 6px 0 9px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--text-normal) 10%, transparent);
+  background: var(--background-secondary);
+}
+.rs-tp-search:focus-within {
+  border-color: color-mix(in srgb, var(--interactive-accent) 55%, var(--background-modifier-border));
+}
+.rs-tp-search-icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--text-faint);
+}
+.rs-tp-search-icon svg {
+  width: 13px;
+  height: 13px;
+}
+:is(.rs-view, .rs-doc-card) input.rs-tp-search-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 24px;
+  padding: 0;
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  font-size: 12.5px;
+  color: var(--text-normal);
+}
+:is(.rs-view, .rs-doc-card) input.rs-tp-search-input:focus-visible {
+  outline: none;
+}
+button.rs-tp-search-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+button.rs-tp-search-clear:hover {
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+button.rs-tp-search-clear svg {
+  width: 12px;
+  height: 12px;
+}
+.rs-tp-active-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+button.rs-tp-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px 0 8px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--interactive-accent) 36%, transparent);
+  background: color-mix(in srgb, var(--interactive-accent) 11%, transparent);
+  box-shadow: none;
+  font-size: 11px;
+  font-weight: 550;
+  color: var(--text-normal);
+  cursor: pointer;
+}
+button.rs-tp-filter-chip:hover {
+  background: color-mix(in srgb, var(--interactive-accent) 20%, transparent);
+}
+.rs-tp-filter-chip-x {
+  display: inline-flex;
+  opacity: 0.75;
+}
+.rs-tp-filter-chip-x svg {
+  width: 11px;
+  height: 11px;
+}
+button.rs-tp-filter-reset {
+  height: 22px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  box-shadow: none;
+  font-size: 11px;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+button.rs-tp-filter-reset:hover {
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
 }
 .rs-tp-select {
   height: 24px;
@@ -2432,10 +2608,48 @@ button.rs-tp-batch-btn.is-primary:hover:enabled {
 .rs-tp-row.is-selected {
   background: color-mix(in srgb, var(--interactive-accent) 10%, transparent);
 }
+.rs-tp-list.is-batch .rs-tp-row.is-selected {
+  box-shadow: inset 2px 0 0 var(--interactive-accent);
+}
 .rs-tp-check {
   flex: none;
+  width: 15px;
+  height: 15px;
   margin: 0;
   cursor: pointer;
+}
+.rs-tp-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+button.rs-tp-inline-tag {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  height: 19px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text-normal) 7%, transparent);
+  box-shadow: none;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+button.rs-tp-inline-tag:hover {
+  background: color-mix(in srgb, var(--interactive-accent) 16%, transparent);
+  color: var(--text-normal);
+}
+.rs-tp-date-note {
+  font-size: 10.5px;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 button.rs-tp-prio {
   display: inline-flex;
@@ -2505,7 +2719,7 @@ button.rs-tp-text {
   display: flex;
   align-items: center;
   justify-content: flex-start;
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-width: 0;
   height: auto;
   padding: 2px 0;

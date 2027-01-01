@@ -19,8 +19,12 @@ const TASKS_FENCE_OPEN_RE = /^\s*(`{3,}|~{3,})\s*tasks\b/i;
 const TEMPLATER_LINE_RE = /^\s*<%[\s\S]*%>\s*$/;
 const HR_LINE_RE = /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/;
 const DUE_DATE_RE = /📅\s*(\d{4}-\d{2}-\d{2})/;
+const START_DATE_RE = /🛫\s*(\d{4}-\d{2}-\d{2})/;
+const SCHEDULED_DATE_RE = /⏳\s*(\d{4}-\d{2}-\d{2})/;
+const CREATED_DATE_RE = /➕\s*(\d{4}-\d{2}-\d{2})/;
 const DONE_DATE_RE = /✅\s*(\d{4}-\d{2}-\d{2})/;
 const INLINE_TAG_RE = /(?:^|\s)#([\p{L}\p{N}_/-]+)/gu;
+const INLINE_TAG_STRIP_RE = /(?:^|\s)#[\p{L}\p{N}_/-]+/gu;
 const ANY_PRIORITY_EMOJI_RE = /(?:🔺|⏫|🔼|🔽|⏬|⬆️?|⬇️?)/gu;
 
 const PRIORITY_LEVELS = Object.freeze([
@@ -57,6 +61,9 @@ function parseTaskLineMeta(rawText) {
   }
   const priorityInfo = PRIORITY_BY_ID.get(priority) || PRIORITY_BY_ID.get('none');
   const dueMatch = DUE_DATE_RE.exec(source);
+  const startMatch = START_DATE_RE.exec(source);
+  const scheduledMatch = SCHEDULED_DATE_RE.exec(source);
+  const createdMatch = CREATED_DATE_RE.exec(source);
   const doneMatch = DONE_DATE_RE.exec(source);
   const tags = [];
   const seenTags = new Set();
@@ -70,16 +77,27 @@ function parseTaskLineMeta(rawText) {
   const cleanText = source
     .replace(ANY_PRIORITY_EMOJI_RE, ' ')
     .replace(/📅\s*\d{4}-\d{2}-\d{2}/g, ' ')
+    .replace(/🛫\s*\d{4}-\d{2}-\d{2}/g, ' ')
+    .replace(/⏳\s*\d{4}-\d{2}-\d{2}/g, ' ')
+    .replace(/➕\s*\d{4}-\d{2}-\d{2}/g, ' ')
     .replace(/✅\s*\d{4}-\d{2}-\d{2}/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+  const displayText = cleanText
+    .replace(INLINE_TAG_STRIP_RE, ' ')
+    .replace(/\s+/g, ' ')
+    .trim() || cleanText;
   return {
     priority: priorityInfo.id,
     priorityRank: priorityInfo.rank,
     due: dueMatch ? dueMatch[1] : '',
+    start: startMatch ? startMatch[1] : '',
+    scheduled: scheduledMatch ? scheduledMatch[1] : '',
+    created: createdMatch ? createdMatch[1] : '',
     doneDate: doneMatch ? doneMatch[1] : '',
     tags,
-    cleanText
+    cleanText,
+    displayText
   };
 }
 
@@ -89,10 +107,16 @@ function formatTaskText(text, meta = {}) {
   const existing = parseTaskLineMeta(raw);
   const base = existing.cleanText || raw.replace(ANY_PRIORITY_EMOJI_RE, '').trim();
   const priorityId = meta.priority !== undefined ? (PRIORITY_BY_ID.has(meta.priority) ? meta.priority : 'none') : existing.priority;
+  const created = meta.created !== undefined ? String(meta.created ?? '').trim() : existing.created;
+  const start = meta.start !== undefined ? String(meta.start ?? '').trim() : existing.start;
+  const scheduled = meta.scheduled !== undefined ? String(meta.scheduled ?? '').trim() : existing.scheduled;
   const due = meta.due !== undefined ? String(meta.due ?? '').trim() : existing.due;
   const doneDate = meta.doneDate !== undefined ? String(meta.doneDate ?? '').trim() : existing.doneDate;
   const emoji = PRIORITY_BY_ID.get(priorityId)?.emoji || '';
   const parts = [base];
+  if (/^\d{4}-\d{2}-\d{2}$/.test(created)) parts.push(`➕ ${created}`);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(start)) parts.push(`🛫 ${start}`);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(scheduled)) parts.push(`⏳ ${scheduled}`);
   if (/^\d{4}-\d{2}-\d{2}$/.test(due)) parts.push(`📅 ${due}`);
   if (emoji) parts.push(emoji);
   if (/^\d{4}-\d{2}-\d{2}$/.test(doneDate)) parts.push(`✅ ${doneDate}`);
@@ -246,9 +270,13 @@ function extractTasks(body, opts = {}) {
       done,
       rawText,
       cleanText: meta.cleanText,
+      displayText: meta.displayText,
       priority: meta.priority,
       priorityRank: meta.priorityRank,
       due: meta.due,
+      start: meta.start,
+      scheduled: meta.scheduled,
+      created: meta.created,
       doneDate: meta.doneDate,
       tags: meta.tags
     });
