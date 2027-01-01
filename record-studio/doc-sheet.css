@@ -1,0 +1,240 @@
+/* Inline Document Form Sheet & Editorial Writing Surface */
+.rs-doc-active .metadata-property:is(
+  [data-property-key="record-studio"],
+  [data-property-key="type"],
+  [data-property-key="title"],
+  [data-property-key="created"],
+  [data-property-key="updated"],
+  [data-property-key="starred"],
+  [data-property-key="source"],
+  [data-property-key="review"],
+  [data-property-key="fields"]
+) {
+  display: none;
+}
+
+.rs-doc-host {
+  margin: 4px 0 22px;
+  font-family: "DPC Pretendard", "Pretendard Variable", Pretendard, "Apple SD Gothic Neo", "Noto Sans KR", var(--font-interface, sans-serif);
+}
+
+.rs-doc-card {
+  --rs-rule: color-mix(in srgb, var(--text-normal) 11%, transparent);
+  --rs-wash: color-mix(in srgb, var(--ink, var(--interactive-accent)) 6%, var(--background-secondary));
+  --rs-dim: color-mix(in srgb, var(--text-muted) 84%, var(--text-normal));
+  border: 1px solid var(--rs-rule);
+  border-radius: 12px;
+  background: var(--rs-wash);
+  padding: 12px 16px 14px;
+  box-shadow: 0 1px 2px color-mix(in srgb, #000 6%, transparent);
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.rs-doc-card:focus-within {
+  border-color: color-mix(in srgb, var(--ink, var(--interactive-accent)) 45%, var(--rs-rule));
+}
+
+.rs-doc-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.rs-doc-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  height: 28px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--ink) 28%, transparent);
+  background: color-mix(in srgb, var(--ink) 12%, transparent);
+  color: var(--text-normal);
+  font-size: 12.5px;
+  font-weight: 620;
+  cursor: pointer;
+  box-shadow: none;
+}
+
+.rs-doc-kind:hover {
+  background: color-mix(in srgb, var(--ink) 20%, transparent);
+}
+
+.rs-doc-caret {
+  display: inline-flex;
+  opacity: 0.6;
+}
+
+.rs-doc-caret svg {
+  width: 13px;
+  height: 13px;
+}
+
+.rs-doc-status {
+  font-size: 11.5px;
+  color: var(--rs-dim);
+  margin-right: auto;
+}
+
+.rs-doc-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+
+.rs-doc-actions button.rs-action {
+  height: 28px;
+  font-size: 12px;
+  padding-inline: 7px;
+}
+
+.rs-doc-collapsed .rs-doc-content {
+  display: none;
+}
+
+.rs-doc-collapsed {
+  padding-block: 8px;
+}
+
+.rs-doc-content {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--rs-rule);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.rs-doc-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 14px;
+}
+
+.rs-doc-grid .rs-doc-span {
+  grid-column: 1 / -1;
+}
+
+.rs-doc-card .rs-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.rs-doc-card .rs-field > span {
+  font-size: 11.5px;
+  font-weight: 560;
+  color: var(--rs-dim);
+}
+
+.rs-doc-card .rs-field :is(input, select, textarea) {
+  width: 100%;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--background-primary) 72%, transparent);
+  padding: 6px 9px;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--text-normal);
+  box-shadow: none;
+  transition: border-color 120ms ease, background 120ms ease;
+}
+
+.rs-doc-card .rs-field :is(input, select, textarea):hover {
+  border-color: var(--rs-rule);
+  background: var(--background-primary);
+}
+
+.rs-doc-card .rs-field :is(input, select, textarea):focus {
+  border-color: var(--ink, var(--interactive-accent));
+  background: var(--background-primary);
+  outline: none;
+}
+
+.rs-doc-card .rs-field textarea {
+  min-height: 58px;
+  resize: vertical;
+}
+
+.rs-doc-meta {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(130px, 0.7fr);
+  gap: 10px 14px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--rs-rule);
+}
+
+.rs-doc-more {
+  border-top: 1px dashed var(--rs-rule);
+  padding-top: 8px;
+}
+
+.rs-doc-more > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 580;
+  color: var(--rs-dim);
+  list-style: none;
+}
+
+.rs-doc-more > summary::before {
+  content: "▸";
+  font-size: 11px;
+  transition: transform 120ms ease;
+}
+
+.rs-doc-more[open] > summary::before {
+  transform: rotate(90deg);
+}
+
+.rs-doc-more-hint {
+  font-weight: 400;
+  opacity: 0.72;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rs-doc-sub {
+  margin-top: 10px;
+}
+
+.rs-doc-sub-title {
+  font-size: 11px;
+  font-weight: 620;
+  letter-spacing: 0.02em;
+  color: var(--rs-dim);
+  margin-bottom: 6px;
+}
+
+.rs-doc-tip {
+  font-size: 11.5px;
+  color: var(--rs-dim);
+  opacity: 0.85;
+}
+
+/* Editorial refinement for Record Studio Markdown notes */
+.rs-doc-active .cm-content,
+.rs-doc-active .markdown-preview-view {
+  line-height: 1.75;
+}
+
+.rs-doc-active .callout[data-callout="summary"] {
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--text-normal) 10%, transparent);
+  background: color-mix(in srgb, var(--background-secondary) 70%, transparent);
+  margin-block: 8px 18px;
+}
+
+@media (max-width: 600px) {
+  .rs-doc-grid,
+  .rs-doc-meta {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

@@ -6,6 +6,7 @@ const {showConflict}=require("./recovery-dialog");
 const { details, NotePicker } = require("./details");
 const { common, attributesMessage, extras } = require("./context");
 const { contextOf, validContext, isTime } = require("./facets");
+const { syncBodyFields } = require("./doc-sync");
 const { isDetail } = require("./specialties");
 const wellness=require("./wellness");
 const {clockField,readClock,clockError}=require("./clock");
@@ -172,23 +173,29 @@ class Edit extends Modal {
     });
     this.titleObserver.observe(this.titleInput);
     requestAnimationFrame(fitTitle);
+    const grid = root.createDiv({ cls:"rs-grid rs-primary-fields" });
     this.body = root.createEl("textarea", { cls:"rs-body", attr:{ "aria-label":"본문", placeholder:"내용을 자유롭게 적어 보세요." } });
     this.body.value = row.body;
     this.originalBody=this.body.value;
     const fitBody=()=>{
       this.body.style.height="auto";
-      this.body.style.height=Math.max(type.writing?220:96,Math.min(this.body.scrollHeight+4,Math.round(window.innerHeight*0.52)))+"px";
+      this.body.style.height=Math.max(type.writing?200:96,Math.min(this.body.scrollHeight+4,Math.round(window.innerHeight*0.42)))+"px";
     };
     this.body.addEventListener("input",fitBody);
     requestAnimationFrame(fitBody);
-    require("./block-view").toolbar(this,root);
-    this.origin=root.createDiv("rs-source");
-    this.details=details(this,root);
+    const drawer = root.createEl("details",{cls:"rs-details rs-tools-drawer"});
+    drawer.open = Boolean(p.prefs.advanced || row.source || row.fields.$steps || row.fields.$when || row.fields.$where || this.openContext);
+    const drawerHead = drawer.createEl("summary",{cls:"rs-section"});
+    drawerHead.createSpan({cls:"rs-section-name",text:"도구 · 연결 · 세부 목록"});
+    setIcon(drawerHead.createSpan({cls:"rs-chevron",attr:{"aria-hidden":"true"}}),"chevron-right");
+    const drawerBody = drawer.createDiv("rs-tools-body");
+    require("./block-view").toolbar(this,drawerBody);
+    this.origin=drawerBody.createDiv("rs-source");
+    this.details=details(this,drawerBody);
     this.showSource();
-    this.sheet=require("./sheet-view").sheet(this,root);
+    this.sheet=require("./sheet-view").sheet(this,drawerBody);
     root.onchange=()=>this.sheet.refresh();
     this.details.zone.onclick=()=>this.sheet.refresh();
-    const grid = root.createDiv({ cls:"rs-grid" });
     const groups=layout(type,p.prefs.layouts?.[type.id]);
     const names=sectionNames(type,groups);
     const boxes=[];
@@ -436,6 +443,7 @@ class Edit extends Modal {
     }
     const issue=wellness.issue(next.type,next.fields);
     if(issue)return new Notice(issue);
+    if(this.p.prefs.autoReflect!==false) next.body=syncBodyFields(next.body,next,this.p.kind(next.type));
     this.contentEl.inert = this.saving = this.saveBtn.disabled = true;
     try {
       await this.p.write(next,true,()=>{

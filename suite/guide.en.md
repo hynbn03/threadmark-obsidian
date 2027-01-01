@@ -159,7 +159,9 @@ Open **Forms & syntax guide** anytime from the book icon in the Record Studio he
 
 - **Field types & defaults**: `text`, `long` (multiline), `date` (default `today` or `YYYY-MM-DD`), `number` (numeric defaults only), `url` (`http://` or `https://`), and `select` (comma-separated options; default must match an option).
 - **Form JSON packs**: top-level `{"version": 1, "types": [...]}`, `id` starting with `user-` (lowercase letters, digits, hyphens), up to `1 MiB` / `100` forms per pack and `100` fields per form.
-- **Record files (`*.md`)**: right-click any Markdown note anywhere in your vault → **Apply Record Studio form here** to keep its original folder, Markdown body, and existing YAML properties intact while tracking it in Record Studio. Write long-form notes like poetry or lectures directly in Obsidian's Markdown editor via **Write in editor** on any card or modal. New quick notes still default to `기록실/`.
+- **Inline document form sheet & live Markdown reflection**: open any Record Studio note in a normal Obsidian tab to edit its structured form directly inside a clean top card above your Markdown editor—no cramped modal required. Filled fields are automatically reflected into the real `.md` body as a clean Markdown summary callout (toggleable with **Reflect in note**).
+- **Zero-syntax folder default forms**: right-click any folder → **Set folder default form** so every new blank note created in that folder automatically adopts that form with zero template syntax. Or run **Create new form note** to create and open one immediately in your current folder.
+- **Record files (`*.md`)**: right-click any Markdown note anywhere in your vault → **Apply Record Studio form here** to keep its original folder, Markdown body, and existing YAML properties intact while tracking it in Record Studio. Clicking a card in Record Studio opens the full note tab directly. New quick notes still default to `기록실/`.
 
 ## Upgrade and troubleshoot
 

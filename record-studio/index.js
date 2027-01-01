@@ -5,6 +5,7 @@ const { preferences,recoverPreferences,settingsPatch,afterSave } = require("./pr
 const {Recovery}=require("./recovery");
 
 const { inherit } = require("./context");
+const { isDate } = require("./facets");
 const { templates, extensions } = require("./templates");
 const { VIEW, EXPLORE, capture, presetFields, initialFilter, catalogOrder } = require("./model");
 const { registerPlanner } = require("./planner");
@@ -69,6 +70,7 @@ module.exports = class Studio extends Plugin {
     require("./insight-view").registerInsights(this);
     require("./reminder-view").registerReminders(this);
     require("./activity-view").registerActivity(this);
+    require("./doc-sheet").registerDocSheet(this);
     this.registerView(VIEW, leaf => new (require("./library").Library)(leaf,this));
     this.registerView(EXPLORE, leaf => new (require("./explorer").Explorer)(leaf,this));
     this.addRibbonIcon("folder-search","연결 탐색기",()=>this.openExplorer());
@@ -87,7 +89,18 @@ module.exports = class Studio extends Plugin {
     command("neighbors","현재 노트의 연결 탐색",()=>this.openExplorer(this.app.workspace.getActiveFile()?.path));
     command("destination","여행지 기록",()=>this.edit(this.capture("","destination")));
     this.registerEvent(this.app.workspace.on("file-menu",(menu,file)=>{
-      if (!file.extension) return;
+      if (!file.extension) {
+        if (!Array.isArray(file.children)) return;
+        const currentId=this.prefs.folderForms?.[file.path];
+        const currentName=currentId ? this.kind(currentId).name : "";
+        menu.addItem(i=>i.setIcon("folder-cog")
+          .setTitle(currentName ? "폴더 기본 양식 변경 · "+currentName : "폴더 기본 양식 지정")
+          .onClick(()=>this.setFolderForm(file.path)));
+        if (currentId) menu.addItem(i=>i.setIcon("x")
+          .setTitle("폴더 기본 양식 해제")
+          .onClick(()=>this.clearFolderForm(file.path)));
+        return;
+      }
       menu.addItem(i=>i.setIcon("network").setTitle("연결 탐색기에서 보기").onClick(()=>this.openExplorer(file.path)));
       if (file.extension==="md" && validPath(file.path))
         menu.addItem(i=>i.setIcon("layout-list").setTitle("이 노트에 기록실 양식 적용").onClick(()=>this.applyForm(file)));
@@ -98,6 +111,7 @@ module.exports = class Studio extends Plugin {
       if (!file || file.extension!=="md") return new Notice("먼저 Markdown 노트를 여세요.");
       return this.applyForm(file);
     });
+    command("new-form-note","새 양식 노트 만들기",()=>this.createFormNote());
     command("new","빠른 메모",()=>this.edit(capture("")));
     command("pick","양식을 골라 기록",()=>this.pick());
     command("build","내 양식 만들기",()=>new (require("./studio").Builder)(this).open());
@@ -139,6 +153,12 @@ module.exports = class Studio extends Plugin {
         .setTitle("기록실에 선택문 저장").onClick(()=>fromSelection(editor,view)));
     }));
     const handle = (event,file,oldPath) => {
+      if(event==="create" && file?.extension==="md" && validPath(file.path)) {
+        const formId=this.folderFormFor(file.path);
+        if(formId && this.byId.has(formId)) {
+          setTimeout(()=>void this.autoApplyFolderForm(file,formId),260);
+        }
+      }
       if(event==="rename"){
         const follows=key=>key===oldPath||key.startsWith(oldPath+"/");
         if(this.prefs.filePins.some(follows)) this.updateFromControl(({filePins})=>({
@@ -276,13 +296,95 @@ module.exports = class Studio extends Plugin {
     return modal;
   }
   pick(collection="",filter={}) { new (require("./forms").Picker)(this,t=>this.edit(inherit(this.capture("",t.id,collection),filter))).open(); }
+  folderFormFor(filePath) {
+    const map=this.prefs?.folderForms;
+    if (!map || !filePath || !filePath.includes("/")) return "";
+    let dir=filePath.slice(0,filePath.lastIndexOf("/"));
+    while (dir) {
+      if (map[dir]) return map[dir];
+      const slash=dir.lastIndexOf("/");
+      dir=slash>0 ? dir.slice(0,slash) : "";
+    }
+    return "";
+  }
+  setFolderForm(folderPath) {
+    new (require("./forms").Picker)(this,async t=>{
+      const ok=await this.updateFromControl(({folderForms})=>({
+        folderForms:{...(folderForms||{}),[folderPath]:t.id}
+      }));
+      if (ok) new Notice("폴더 기본 양식을 설정했습니다: "+t.name);
+    }).open();
+  }
+  async clearFolderForm(folderPath) {
+    const ok=await this.updateFromControl(({folderForms})=>{
+      const next={...(folderForms||{})};
+      delete next[folderPath];
+      return {folderForms:next};
+    });
+    if (ok) new Notice("폴더 기본 양식을 해제했습니다.");
+  }
+  async autoApplyFolderForm(file,formId) {
+    if (this.stopped || this.settingsBlocked) return;
+    if (this.app.vault.getAbstractFileByPath(file.path)!==file) return;
+    let raw;
+    try { raw=await this.app.vault.read(file); }
+    catch { return; }
+    if (raw.trim()) return;
+    const type=this.byId.get(formId);
+    if (!type) return;
+    const fields=presetFields(type);
+    const stem=file.basename;
+    const day=stem.slice(0,10);
+    if (isDate(day) && type.fields.some(f=>f.key==="day" && f.type==="date")) fields.day=day;
+    if (type.id==="course" && !fields.course) {
+      const folder=file.parent?.name?.replace(/^\d+\.\s*/,"");
+      if (folder) fields.course=folder;
+    }
+    try {
+      const saved=await this.store.adopt(file,{type:type.id,title:stem,fields},()=>this.ensureWritable());
+      this.rows=this.rows.filter(r=>r.path!==saved.path);
+      this.rows.unshift(saved);
+      this.redraw();
+      this.docSheet?.refreshPath(saved.path);
+    } catch {}
+  }
+  async createFormNote(type) {
+    if (!type) return new (require("./forms").Picker)(this,t=>this.createFormNote(t)).open();
+    try {
+      this.ensureWritable();
+      const activeFile=this.app.workspace.getActiveFile();
+      const dir=activeFile?.parent?.path || "";
+      const today=new Date();
+      const stamp=[today.getFullYear(),String(today.getMonth()+1).padStart(2,"0"),String(today.getDate()).padStart(2,"0")].join("-");
+      const baseTitle=type.id==="daily-log" ? stamp : type.name+" "+stamp;
+      const fields=presetFields(type);
+      let file;
+      if (dir && dir!=="/" && !dir.startsWith(".")) {
+        let name=baseTitle, n=1;
+        while (this.app.vault.getAbstractFileByPath(dir+"/"+name+".md")) name=baseTitle+" ("+(++n)+")";
+        file=await this.app.vault.create(dir+"/"+name+".md","");
+        const saved=await this.store.adopt(file,{type:type.id,title:name,fields},()=>this.ensureWritable());
+        this.rows=this.rows.filter(r=>r.path!==saved.path);
+        this.rows.unshift(saved);
+        this.redraw();
+        await this.openNote(saved.path);
+        this.docSheet?.refreshPath(saved.path);
+        return;
+      }
+      const saved=await this.write({...this.capture("",type.id),title:baseTitle,fields});
+      await this.openNote(saved.path);
+      this.docSheet?.refreshPath(saved.path);
+    } catch(e) { new Notice(e.message); }
+  }
   async applyForm(file,type) {
     if (!file || file.extension!=="md" || this.app.vault.getAbstractFileByPath(file.path)!==file)
       return new Notice("원본 파일을 다시 선택하세요.");
     const existing=await this.store.read(file);
     if (existing) {
       new Notice("이미 기록실 양식이 적용된 노트입니다.");
-      return this.edit(existing);
+      await this.openNote(existing.path);
+      this.docSheet?.refreshPath(existing.path);
+      return;
     }
     if (!type) return new (require("./forms").Picker)(this,t=>this.applyForm(file,t)).open();
     try {
@@ -295,8 +397,9 @@ module.exports = class Studio extends Plugin {
       this.rows=this.rows.filter(r=>r.path!==saved.path);
       this.rows.unshift(saved);
       this.redraw();
-      new Notice("양식을 적용했습니다. 본문은 편집기에서 바로 작성할 수 있습니다.");
-      return this.edit(saved);
+      new Notice("양식을 적용했습니다. 노트 상단 양식 카드와 편집기에서 바로 작성하세요.");
+      await this.openNote(saved.path);
+      this.docSheet?.refreshPath(saved.path);
     } catch(e) {
       new Notice(e.message);
     }

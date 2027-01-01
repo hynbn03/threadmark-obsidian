@@ -32,6 +32,8 @@ function preferences(stored,builtins) {
   if(!p.saved.every(validView) || (p.shelf!==undefined && !validShelf(p.shelf))) invalid();
   if(p.layouts!==undefined && (!object(p.layouts) || Object.values(p.layouts).some(v=>!object(v)))) invalid();
   if(p.depths!==undefined && !object(p.depths)) invalid();
+  if(p.folderForms!==undefined && (!object(p.folderForms) || Object.values(p.folderForms).some(v=>typeof v!=="string"))) invalid();
+  if(p.autoReflect!==undefined && typeof p.autoReflect!=="boolean") invalid();
   return p;
 }
 // Read-only projection, never a save base. Do not guess which duplicate a link meant.
@@ -54,7 +56,8 @@ function recoverPreferences(stored,builtins) {
     saved:rows(stored.saved,validView,false),mapProvider:stored.mapProvider};
   for(const key of lists)p[key]=rows(stored[key],v=>typeof v==="string",false);
   for(const [key,valid] of Object.entries(collections))p[key]=rows(stored[key],valid).slice(0,100);
-  for(const key of ["advanced","legacyCommands"])if(typeof stored[key]==="boolean")p[key]=stored[key];
+  for(const key of ["advanced","legacyCommands","autoReflect"])if(typeof stored[key]==="boolean")p[key]=stored[key];
+  if(object(stored.folderForms))p.folderForms=Object.fromEntries(Object.entries(stored.folderForms).filter(([,v])=>typeof v==="string"));
   if(typeof stored.motion==="string")p.motion=stored.motion;
   const items=rows(stored.shelf?.items,validShelfItem);
   const shelf={items,start:stored.shelf?.start};

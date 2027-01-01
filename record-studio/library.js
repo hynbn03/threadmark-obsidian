@@ -433,8 +433,7 @@ class Library extends ItemView {
     };
   }
   openRow(row,button) {
-    const restore=this.returnTarget(button);
-    this.p.edit(row).restoreFocus=restore;
+    void this.p.openNote(row.path);
   }
   patchRows(rows) {
     const {results,p,filter}=this;
@@ -527,7 +526,10 @@ class Library extends ItemView {
     main.setAttribute("aria-description",[...meta.children,...copy.children].filter(node=>!node.matches(".rs-kind,strong")).map(node=>node.textContent).join(" · "));
     const side = strip(line,"rs-side");
     if (!this.filter.chronological) side.createSpan({text:localDay(0,row.updated).slice(5),attr:{title:"수정일"}});
-    action(side,"file-text","노트 편집기에서 열기",()=>p.openNote(row.path)).addClass("rs-secondary");
+    action(side,"sliders-horizontal","빠른 모달 편집",()=>{
+      const restore=this.returnTarget(main);
+      p.edit(row).restoreFocus=restore;
+    }).addClass("rs-secondary");
     action(side,"network","연결 탐색",()=>p.openExplorer(row.path)).addClass("rs-secondary");
     if(active(p)) action(side,"calendar-plus","플래너에 연결",()=>connectRow(p,row)).addClass("rs-secondary");
     const star = action(side,"star","즐겨찾기",async () => {
@@ -545,7 +547,8 @@ class Library extends ItemView {
   }
   menu(row,anchor) {
     const p=this.p, {menu,add,show}=actions(anchor);
-    add("file-text","Markdown 열기",()=>p.openNote(row.path));
+    add("file-text","노트 편집기에서 열기",()=>p.openNote(row.path));
+    add("sliders-horizontal","상세 편집 창 열기",()=>p.edit(row));
     add("timer","활동 타이머",()=>p.openTimer(row));
     if(require("./wellness").forms.includes(row.type)){
       add("bell-plus","알림 추가",()=>{
