@@ -219,7 +219,7 @@ export class DailyPlannerCustomPlugin extends Plugin {
   openDayPlannerRefreshDebugReport() {
     const info = this.collectDayPlannerRefreshDebugInfo();
     const report = formatRefreshDebugReport(info);
-    console.group?.("[Daily Planner Custom] Day Planner refresh debug");
+    console.group?.("[Threadmark Timeline] Day Planner refresh debug");
     console.log(info);
     console.log(report);
     console.groupEnd?.();

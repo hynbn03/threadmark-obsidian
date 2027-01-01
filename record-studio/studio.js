@@ -16,6 +16,32 @@ function check(parent,caption,checked) {
   label.createSpan({text:caption});
   return input;
 }
+function guide(parent,title,lines) {
+  const box = parent.createEl("details",{cls:"rs-guide"});
+  box.createEl("summary",{text:title});
+  const list = box.createEl("ul");
+  for (const text of lines) list.createEl("li",{text});
+  return box;
+}
+function samplePack(types) {
+  const ids = new Set(types.map(t=>t.id));
+  const names = new Set(types.map(t=>t.name.trim().normalize("NFC").toLowerCase()));
+  const baseName = "예시 기록 양식";
+  let n = 1, id = "user-sample-log", name = baseName;
+  while (ids.has(id) || names.has(name.toLowerCase())) {
+    n++;
+    id = "user-sample-log-"+n;
+    name = baseName+" "+n;
+  }
+  return exportPack([{
+    id, name, group:"내 양식", icon:"notebook-pen", color:"#36ac97",
+    fields:[
+      {key:"day",label:"기록일",type:"date",default:"today"},
+      {key:"status",label:"상태",type:"select",options:["예정","진행 중","완료"],default:"진행 중"},
+      {key:"note",label:"메모",type:"long"}
+    ]
+  }]);
+}
 class StudioModal extends Modal {
   constructor(p) {
     super(p.app);
@@ -39,6 +65,12 @@ class Pack extends StudioModal {
   onOpen() {
     const {p, contentEl:root,types} = this;
     this.setTitle(types ? "양식 내보내기" : "양식 가져오기");
+    if (!types) guide(root,"양식 JSON 문법",[
+      '최상위 형식: {"version": 1, "types": [...]}',
+      "id는 user- 뒤에 영문 소문자·숫자·하이픈만 사용합니다.",
+      "항목 type: text(텍스트), long(본문), date(날짜), number(숫자), url(링크), select(선택)",
+      "select는 options 배열 필수, date 기본값은 today 또는 YYYY-MM-DD입니다."
+    ]);
     const input = root.createEl("textarea",{cls:"rs-json",attr:{"aria-label":"양식 JSON",placeholder:"양식 JSON 붙여넣기"}});
     const note = root.createDiv({cls:"rs-count",attr:{role:"status"}});
     const foot = footer(root);
@@ -57,6 +89,11 @@ class Pack extends StudioModal {
         this.close();
       });
     } else {
+      action(foot,"file-code-2","예시 채우기",()=>{
+        input.value = samplePack(p.types);
+        input.oninput();
+        input.focus();
+      },"예시 채우기");
       this.submit(foot,"가져오기",async()=>{
         const data = input.value;
         let list;
@@ -154,6 +191,7 @@ class Manager extends StudioModal {
       advanced.disabled=false;
     };
     action(bar,"sliders-horizontal","양식 기본 설정",()=>new DepthProfile(p).open(),"기본 설정");
+    action(bar,"book-open","사용법과 양식 문법 가이드",()=>new Guide(p).open(),"가이드");
     action(bar,"import","양식 가져오기",()=>new Pack(p).open(),"가져오기");
     this.out = action(bar,"download","내 양식 모두 내보내기",()=>new Pack(p,p.prefs.custom).open());
     action(bar,"plus","내 양식 만들기",()=>new Builder(p).open(),"새 양식").addClass("mod-cta");
@@ -219,6 +257,11 @@ class Builder extends StudioModal {
     const head = root.createDiv("rs-grid");
     const name = field(head,{label:"양식 이름",placeholder:"예: 전시 기록"},t ? t.name+(copy?" 사본":"") : "");
     const group = field(head,{label:"분야",placeholder:"내 양식"},t?.group || "내 양식");
+    guide(root,"항목 작성법과 문법",[
+      "선택 항목은 선택지 칸에 쉼표(,)로 구분해 입력하고, 기본값은 선택지 중 하나와 일치해야 합니다.",
+      "날짜 기본값은 today(작성일 자동 입력) 또는 YYYY-MM-DD, 숫자는 숫자만 입력합니다.",
+      "저장한 항목의 입력 방식은 기존 기록 보호를 위해 고정됩니다. 유형을 바꾸려면 숨기고 새 항목을 추가하세요."
+    ]);
     const rows = root.createDiv("rs-fields");
     const prompt = root.createEl("select",{attr:{"aria-label":"복습에서 먼저 볼 항목"}});
     const review = check(root,"복습 단축 버튼",t?.review);
@@ -307,4 +350,137 @@ class Builder extends StudioModal {
     name.focus();
   }
 }
-module.exports = { Manager, Builder };
+const guideMarkdownExample = [
+  "---",
+  "record-studio: 1",
+  'type: "course"',
+  'title: "MOSFET 동작 원리 · 대학 강의 공부"',
+  'created: "2026-06-17T09:00:00.000Z"',
+  'updated: "2026-06-17T09:00:00.000Z"',
+  "starred: false",
+  'source: "Notes/예시.md"',
+  'review: ""',
+  'tags: ["학습","반도체"]',
+  "fields:",
+  '  "course": "물리전자"',
+  '  "stage": "정리 완료"',
+  "---",
+  "[[Notes/예시]]",
+  "",
+  "--- 아래 본문은 일반 Markdown으로 자유롭게 편집할 수 있습니다."
+].join("\n");
+
+class Guide extends StudioModal {
+  constructor(p,tab="basics") {
+    super(p);
+    this.tab = tab;
+  }
+  onOpen() {
+    const {p,contentEl:root} = this;
+    this.modalEl.addClass("rs-guide-modal");
+    this.setTitle("사용법과 양식 문법 가이드");
+    const tabs = [
+      ["basics","기본·검색"],
+      ["builder","양식 만들기"],
+      ["json","JSON 문법"],
+      ["markdown","Markdown 저장"]
+    ];
+    const bar = strip(root,"rs-tabs rs-guide-tabs");
+    const buttons = new Map();
+    const body = root.createDiv("rs-scroll rs-guide-body");
+    const section = (heading,items) => {
+      const box = body.createDiv("rs-guide-sec");
+      box.createEl("h4",{text:heading});
+      const ul = box.createEl("ul");
+      for (const [lead,desc] of items) {
+        const li = ul.createEl("li");
+        li.createEl("strong",{text:lead});
+        li.appendText(" — "+desc);
+      }
+      return box;
+    };
+    const render = () => {
+      for (const [id,btn] of buttons) btn.ariaPressed = String(id===this.tab);
+      body.empty();
+      body.scrollTop = 0;
+      if (this.tab==="basics") {
+        section("한 줄 입력과 검색 문법",[
+          ["Enter / Ctrl+Enter","Enter로 바로 저장, Ctrl+Enter(Mac은 Cmd+Enter)로 상세 양식을 엽니다."],
+          ["자동 북마크","양식을 지정하지 않고 https:// 주소만 적으면 자동으로 북마크 양식으로 저장됩니다."],
+          ["계층 태그 (#상위/하위)","태그를 슬래시로 나누면 주제 필터에서 계층별로 묶어 볼 수 있습니다. 링크나 인라인 코드 안의 태그는 집계에서 제외됩니다."],
+          ["검색과 초성","띄어쓰기는 모두 일치(AND), #태그는 정확한 태그, ㄱㄹ·ㄴㅁ처럼 한글 초성 검색을 지원합니다."],
+          ["시간·장소 형식","날짜는 YYYY-MM-DD, 시각은 24시간 HH:MM, 장소는 한국/서울/종로처럼 슬래시 계층으로 적습니다."]
+        ]);
+        section("기존 노트와 연결하기",[
+          ["파일 → 기록","파일 탐색기에서 원본 파일 우클릭 → 기록실 양식으로 연결. 원문을 바꾸지 않고 출처가 연결된 기록을 만듭니다."],
+          ["선택문 저장","편집기에서 텍스트 선택 → 우클릭 → 기록실에 선택문 저장으로 발췌문과 출처를 함께 저장합니다."],
+          ["기록 → 파일","일반 노트 편집 중 명령 팔레트에서 기록 링크 삽입으로 기록실 문서를 인용합니다."],
+          ["출처 점검","원본 파일을 옮겼거나 삭제했다면 명령 팔레트의 출처 점검에서 끊어진 연결을 확인하고 다시 연결하세요."]
+        ]);
+      } else if (this.tab==="builder") {
+        const box = body.createDiv("rs-guide-sec");
+        box.createEl("h4",{text:"항목 유형별 입력·기본값 문법"});
+        const wrap = box.createDiv("rs-guide-table-wrap");
+        const table = wrap.createEl("table",{cls:"rs-guide-table"});
+        const headRow = table.createEl("thead").createEl("tr");
+        for (const h of ["입력 방식","유형 코드","기본값·옵션 문법"]) headRow.createEl("th",{text:h});
+        const tb = table.createEl("tbody");
+        for (const [label,code,rule] of [
+          ["텍스트","text","짧은 한 줄 문자열. 기본값은 자유롭게 입력합니다."],
+          ["본문","long","여러 줄 메모·원고·풀이. 줄바꿈을 그대로 보관합니다."],
+          ["날짜","date","YYYY-MM-DD 형식. 기본값에 today를 적으면 작성일이 자동 입력됩니다."],
+          ["숫자","number","숫자만 허용(예: 12, 3.5). 기본값도 유효한 숫자여야 합니다."],
+          ["링크","url","http:// 또는 https:// 주소. 지도·논문·참고 링크에 사용합니다."],
+          ["선택","select","선택지 칸에 쉼표(,)로 구분해 입력. 기본값은 선택지 중 하나와 정확히 일치해야 합니다."]
+        ]) {
+          const tr = tb.createEl("tr");
+          tr.createEl("td",{text:label});
+          tr.createEl("td").createEl("code",{text:code});
+          tr.createEl("td",{text:rule});
+        }
+        section("편집·복습·표시 규칙",[
+          ["항목 이름 중복 금지","같은 양식 안에서 보이는 항목 이름은 서로 달라야 합니다."],
+          ["유형 고정과 숨김","저장한 항목의 입력 방식은 기존 기록 보호를 위해 고정됩니다. 유형을 바꾸려면 눈 아이콘으로 숨기고 새 항목을 추가하세요."],
+          ["복습 단축 버튼","체크하면 복습 탭에서 플래시카드처럼 활용할 수 있고, 먼저 볼 질문 항목을 고를 수 있습니다."],
+          ["표시 설정","양식 관리의 슬라이더 버튼으로 항목별 위치(기본·심화·전문가)와 자동 펼침 깊이를 조정합니다."]
+        ]);
+      } else if (this.tab==="json") {
+        section("양식 JSON 가져오기 스키마",[
+          ["최상위 구조",'{"version": 1, "types": [...]} 형식만 허용합니다. 팩당 최대 1 MiB·100종, 양식당 최대 100항목입니다.'],
+          ["양식 ID와 이름","id는 반드시 user- 뒤에 영문 소문자·숫자·하이픈만 사용합니다. 기존 양식과 중복된 ID·이름은 거부됩니다."],
+          ["필수 항목 속성","각 항목은 key(영문·숫자·_·-), label(표시 이름), type(text|long|date|number|url|select)이 필요합니다."],
+          ["선택·표시 옵션","select는 중복 없는 options 배열이 필수이며, tier는 deep 또는 expert, review/promptKey로 복습 기준을 지정할 수 있습니다."]
+        ]);
+        const box = body.createDiv("rs-guide-sec");
+        const head = strip(box,"rs-guide-code-head");
+        head.createEl("h4",{text:"복사해서 바로 쓸 수 있는 JSON 예시"});
+        const sample = samplePack(p.types);
+        action(head,"copy","예시 JSON 복사",async()=>{
+          await navigator.clipboard.writeText(sample);
+          new Notice("예시 JSON을 복사했습니다.");
+        },"복사");
+        box.createEl("pre",{cls:"rs-code"}).createEl("code",{text:sample});
+      } else {
+        section("기록실 파일 저장 규칙 (기록실/*.md)",[
+          ["저장 위치","모든 기록은 볼트의 기록실/ 폴더 바로 아래에 일반 Markdown 파일로 저장됩니다."],
+          ["본문 자유 편집","--- 구분선 아래의 본문은 일반 Markdown이므로 Obsidian 편집기에서 자유롭게 수정해도 됩니다."],
+          ["앞부분 속성 보호","record-studio: 1 앞부분 속성은 JSON 리터럴 형식이며 fields: 아래는 스페이스 2칸 + \"키\": \"값\" 형식입니다."],
+          ["목록 제외 주의","앞부분 속성에 임의 키를 추가하거나 Obsidian 기본 속성 편집기로 형식을 바꾸면 보호를 위해 목록에서 제외됩니다. 항목 값은 기록실 편집창에서 수정하세요."]
+        ]);
+        const box = body.createDiv("rs-guide-sec");
+        box.createEl("h4",{text:"저장 파일 형식 예시"});
+        box.createEl("pre",{cls:"rs-code"}).createEl("code",{text:guideMarkdownExample});
+      }
+    };
+    for (const [id,label] of tabs) {
+      const btn = action(bar,"",label,()=>{ this.tab = id; render(); },label);
+      buttons.set(id,btn);
+    }
+    const foot = footer(root);
+    action(foot,"plus","내 양식 만들기",()=>{ this.close(); new Builder(p).open(); },"내 양식 만들기");
+    action(foot,"import","양식 가져오기",()=>{ this.close(); new Pack(p).open(); },"양식 가져오기");
+    action(foot,"x","닫기",()=>this.close(),"닫기").addClass("mod-cta");
+    render();
+  }
+}
+module.exports = { Manager, Builder, Guide };

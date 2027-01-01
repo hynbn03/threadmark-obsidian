@@ -128,7 +128,7 @@ export const compatibilityActions = {
       });
 
     console.debug?.(
-      `[Daily Planner Custom] now auto-scroll on ${reason}: ${formatMinutes(nowMinutes)}`,
+      `[Threadmark Timeline] now auto-scroll on ${reason}: ${formatMinutes(nowMinutes)}`,
     );
   },
 

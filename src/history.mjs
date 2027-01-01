@@ -45,7 +45,7 @@ export class PlannerHistory {
       return await action();
     } catch (error) {
       if (error.settingsNotSaved) return false;
-      console.error("Daily Planner Custom: history", error);
+      console.error("Threadmark Timeline: history", error);
       new Notice("저장을 완료하지 못했습니다. 원문을 확인하세요.");
       return false;
     } finally {
@@ -65,7 +65,7 @@ export class PlannerHistory {
         const pins = afterInsert();
         if (pins?.length && await this.apply([], pins)) step.pins = pins;
       } catch (error) {
-        console.error("Daily Planner Custom: column save failed", error);
+        console.error("Threadmark Timeline: column save failed", error);
         new Notice("작업은 저장했지만 열 위치를 저장하지 못했습니다.");
       }
     }

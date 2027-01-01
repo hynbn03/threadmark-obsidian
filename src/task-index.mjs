@@ -370,7 +370,7 @@ export class TaskIndex {
       this.pending.delete(path);
       this.failed.add(path);
       this.changed(null);
-      console.warn("Daily Planner Custom: cannot index", path, error);
+      console.warn("Threadmark Timeline: cannot index", path, error);
     }
   }
 }

@@ -76,7 +76,7 @@ function welcome(plugin) {
   const message = document.createDocumentFragment();
   const body = document.createElement("div");
   message.append(body);
-  body.createEl("strong", { text: "Daily Planner Custom" });
+  body.createEl("strong", { text: "Threadmark Timeline" });
   body.createDiv({ text: "왼쪽 리본의 달력·시계 아이콘으로 타임라인을 열고 닫을 수 있습니다." });
   const open = body.createEl("button", { text: "타임라인 열기", cls: "mod-cta" });
   const notice = new Notice(message, 15000);
@@ -86,7 +86,7 @@ function welcome(plugin) {
   };
   plugin.register(() => notice.hide());
   // New installations have no data file until the first settings write.
-  plugin.persistSettings().catch(error => console.warn("Daily Planner Custom: welcome", error));
+  plugin.persistSettings().catch(error => console.warn("Threadmark Timeline: welcome", error));
 }
 
 function registerAreaCommands(plugin) {

@@ -104,7 +104,7 @@ export class UpdateLogModal extends Modal {
     const { contentEl } = this;
     contentEl.empty();
     contentEl.addClass("dpc-log-modal");
-    contentEl.createEl("h2", { text: "Daily Planner Custom 업데이트 로그" });
+    contentEl.createEl("h2", { text: "Threadmark Timeline 업데이트 로그" });
 
     const body = contentEl.createDiv({ cls: "dpc-log-body" });
     if (MarkdownRenderer?.render) {
@@ -154,7 +154,7 @@ export class DayPlannerDebugModal extends Modal {
       )
       .addButton((button) =>
         button.setButtonText("Log to console").onClick(() => {
-          console.log("[Daily Planner Custom] Day Planner refresh debug", this.info);
+          console.log("[Threadmark Timeline] Day Planner refresh debug", this.info);
           new Notice("Debug info logged to console.");
         }),
       );
@@ -446,7 +446,7 @@ export class PlannedTaskModal extends Modal {
       if (!this.options.editing || values.area !== this.options.area) rememberArea(this.plugin, values.area);
       this.close();
     } catch (error) {
-      console.error("Daily Planner Custom: task save failed", error);
+      console.error("Threadmark Timeline: task save failed", error);
       new Notice("작업을 저장하지 못했습니다. 원문을 확인해 주세요.");
     } finally {
       this.saving = false;

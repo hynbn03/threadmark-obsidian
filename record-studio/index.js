@@ -95,6 +95,7 @@ module.exports = class Studio extends Plugin {
     command("pick","양식을 골라 기록",()=>this.pick());
     command("build","내 양식 만들기",()=>new (require("./studio").Builder)(this).open());
     command("manager","양식 관리",()=>new (require("./studio").Manager)(this).open());
+    command("guide","사용법과 양식 문법 가이드",()=>new (require("./studio").Guide)(this).open());
     command("audit-sources","출처 점검",async()=>{
       const library=await this.open();
       this.sourcesDirty=true;

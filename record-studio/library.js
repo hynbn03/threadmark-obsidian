@@ -3,7 +3,7 @@ const { capture, due, localDay, search, digest, collections, initialFilter } = r
 const { strip, action, badge, revealList, savedNotice, cached } = require("./ui");
 const {id,copyOf}=require("./recovery");
 const { Review } = require("./forms");
-const { Manager, Builder } = require("./studio");
+const { Manager, Builder, Guide } = require("./studio");
 const { Browse, caption } = require("./browse");
 const {active,desk,dayOf,connectRow}=require("./planner");
 const {agenda}=require("./calendar");
@@ -86,6 +86,7 @@ class Library extends ItemView {
     this.planner.addClass("rs-planner-open");
     action(header,"bell","생활과 알림",()=>p.openReminders());
     action(header,"folder-search","연결 탐색기",()=>p.openExplorer());
+    action(header,"book-open","사용법과 양식 문법 가이드",()=>new Guide(p).open());
     action(header,"sliders-horizontal","양식 관리",()=>new Manager(p).open(),"양식 관리").addClass("rs-manage");
     this.newRecord=action(header,"plus","양식을 골라 기록",()=>{
       if(this.create)p.edit(quickRow("",this.filter,p,this.create));

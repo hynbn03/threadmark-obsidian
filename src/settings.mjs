@@ -26,7 +26,7 @@ export class DailyPlannerCustomSettingTab extends PluginSettingTab {
     containerEl.addClass("dpc-settings");
 
     const header = containerEl.createDiv({ cls: "dpc-settings-header" });
-    header.createEl("h2", { text: "Daily Planner Custom" });
+    header.createEl("h2", { text: "Threadmark Timeline" });
     for (const [icon, title, open] of [
       ["calendar-clock", "일간 타임라인 열기", () => this.plugin.openTimeline()],
       ["columns-3", "주간 타임라인 열기", () => this.plugin.openWeek()],
@@ -187,7 +187,7 @@ export class DailyPlannerCustomSettingTab extends PluginSettingTab {
       ["rememberArea", "최근 분류 기억", "직접 지정한 분류와 일치하는 헤딩이 없으면 마지막으로 사용한 분류를 적용합니다. 끄면 기억한 분류를 지웁니다."],
     ]);
     new Setting(shortcuts).setName("분류별 단축키")
-      .setDesc("Obsidian 설정 → 단축키에서 ‘Daily Planner Custom: 빠른 추가:’를 검색해 분류마다 키를 지정하세요.");
+      .setDesc("Obsidian 설정 → 단축키에서 ‘Threadmark Timeline: 빠른 추가:’를 검색해 분류마다 키를 지정하세요.");
     fields(shortcuts, [
       ["taskShortcuts", "작업·분류 약어", "노트 줄 앞에 ;를 입력하면 작업과 분류를 제안합니다. 빠른 추가에서도 ; 다음에 분류 초성이나 약어를 입력할 수 있습니다."],
     ]);

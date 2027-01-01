@@ -206,3 +206,4 @@ export function ensureTaskTag(line) {
 export function removeTaskTag(line) {
   return mapTaskText(line, part => part.replace(/(^|\s)#task(?=\s|$)[ \t]?/g, "$1")).trimEnd();
 }
+

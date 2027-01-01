@@ -346,7 +346,7 @@ export class TimelineTools {
       this.live.textContent = message;
       new Notice(message, 1600);
     } catch (error) {
-      console.error("Daily Planner Custom: quick add failed", error);
+      console.error("Threadmark Timeline: quick add failed", error);
       new Notice("저장을 확인하지 못했습니다. 입력은 유지했습니다.");
     } finally {
       this.saving = this.input.readOnly = false;
@@ -560,7 +560,7 @@ export class TimelineTools {
         if (updated?.shell === this.view.contentEl.ownerDocument.activeElement) this.reveal(updated);
       }
     } catch (error) {
-      console.error("Daily Planner Custom: nudge failed", error);
+      console.error("Threadmark Timeline: nudge failed", error);
       new Notice("시간을 변경하지 못했습니다.");
     } finally {
       this.moving = false;

@@ -153,6 +153,14 @@ In **Add reminder**, separate times with commas, e.g. `9:00 AM, 8:30 PM`. Korean
 
 Reminders run only on this device while Obsidian runs, with same-day catch-up and a ten-minute snooze that can cross midnight. Background restrictions, sleep and app closure can prevent delivery. Do not rely on these as medical or emergency alarms. Notes, local drafts and reminder names are plain text. Check sharing and sync settings.
 
+## Custom forms and syntax (in-app guide)
+
+Open **Forms & syntax guide** anytime from the book icon in the Record Studio header, **Manage forms → Guide**, the command palette, or **Settings → Record Studio**. Both **Create custom form** and **Import forms** also include collapsible syntax tips and an **Insert sample** button.
+
+- **Field types & defaults**: `text`, `long` (multiline), `date` (default `today` or `YYYY-MM-DD`), `number` (numeric defaults only), `url` (`http://` or `https://`), and `select` (comma-separated options; default must match an option).
+- **Form JSON packs**: top-level `{"version": 1, "types": [...]}`, `id` starting with `user-` (lowercase letters, digits, hyphens), up to `1 MiB` / `100` forms per pack and `100` fields per form.
+- **Record files (`기록실/*.md`)**: edit the Markdown body below `---` freely, but keep the `record-studio: 1` JSON-literal frontmatter and two-space `fields:` block intact by editing field values inside Record Studio.
+
 ## Upgrade and troubleshoot
 
 Switching languages does not translate saved choices or notes. A previous choice can still appear in its original language. Existing multiline text expands even in a normally single-line field; editing another field keeps its original line endings.

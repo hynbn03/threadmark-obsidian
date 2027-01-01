@@ -86,6 +86,6 @@ export async function rememberArea(plugin, area) {
   try {
     await plugin.persistSettings();
   } catch (error) {
-    console.warn("Daily Planner Custom: recent area", error);
+    console.warn("Threadmark Timeline: recent area", error);
   }
 }

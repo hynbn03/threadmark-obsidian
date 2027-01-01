@@ -94,7 +94,7 @@ Find an open 45-minute slot or compare planned time by day and category. The rep
 ### 처음 써 보기
 
 - **타임라인:** 설정의 **일반**에서 데일리 노트 폴더를 먼저 확인하세요. 노트에 `- [ ] 전시 예매`를 적고 **타임라인 열기 → 미배정 작업함**에서 원하는 시간대로 끌어 놓으세요.
-- **기록실:** **빠른 메모**로 전시 이름을 저장한 뒤 **기록실 열기**에서 검색해 날짜와 장소를 추가하세요.
+- **기록실:** **빠른 메모**로 전시 이름을 저장한 뒤 **기록실 열기**에서 검색해 날짜와 장소를 추가하세요. 상단 책 아이콘이나 명령 팔레트의 **사용법과 양식 문법 가이드**에서 항목 유형, JSON 양식 문법, 검색·연결 규칙을 바로 확인할 수 있습니다.
 - **함께 사용:** 두 플러그인을 켜면 **플래너 일정과 기록**에서 같은 날의 일정과 기록을 함께 볼 수 있습니다.
 
 기본 언어는 Obsidian 설정을 따릅니다. 한쪽의 **Language · 언어**를 바꾸고 재시작하면 이 기기의 같은 볼트에서 두 플러그인에 적용됩니다.
@@ -117,7 +117,7 @@ The individual versions are Timeline **0.34.1** and Record Studio **0.19.0**. Ch
 ### Try it
 
 - **Timeline:** Check your daily notes folder under **General**. Write `- [ ] Book tickets` in a note. Run **Open timeline**, then drag the task from the **Unscheduled Task Inbox** into a time slot.
-- **Record Studio:** Save the exhibition name as a quick note. Run **Open Record Studio**, search for the note and add a date and place.
+- **Record Studio:** Save the exhibition name as a quick note. Run **Open Record Studio**, search for the note and add a date and place. Click the book icon in the header or run **Forms & syntax guide** anytime for field types, JSON pack syntax, and search rules.
 - **Both:** Run **Timeline Events & Records** to see the day's schedule alongside your notes.
 
 Both plugins follow Obsidian's language, with English as the fallback. Change **Language · 언어** in either plugin and restart to override it for this vault on this device. Korean natural-language entry and initial consonant shortcuts are available in Korean.

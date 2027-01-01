@@ -23,7 +23,7 @@ function selected(view) {
 function shift(date,n) {return localDay(n,date+"T12:00:00");}
 function requirePlanner(p) {
   const planner=active(p);
-  if (!planner) throw Error("Daily Planner Custom이 켜져 있는지 확인하세요.");
+  if (!planner) throw Error("Threadmark Timeline이 켜져 있는지 확인하세요.");
   return planner;
 }
 async function guard(fn) {
@@ -261,7 +261,7 @@ class DayDesk extends Modal {
 }
 
 function desk(p,date,task=null,row=null) {
-  if(!active(p)) return new Notice("Daily Planner Custom이 꺼져 있습니다.");
+  if(!active(p)) return new Notice("Threadmark Timeline이 꺼져 있습니다.");
   const modal=new DayDesk(p,date,task,row);
   modal.open();
   p.reload();

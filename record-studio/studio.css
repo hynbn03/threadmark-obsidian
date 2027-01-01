@@ -224,6 +224,26 @@ button.rs-more { margin: 10px auto; }
 .rs-builder-row label:last-child { grid-column: span 2; }
 .rs-builder-row.rs-hidden-field label { opacity: .6; }
 .rs-dialog .rs-json { resize: vertical; width: 100%; height: 34vh; font: 12px/1.6 var(--font-monospace); }
+.rs-studio .rs-guide { margin: 8px 0 12px; padding: 8px 11px; border: 1px solid var(--rs-rule); border-radius: 7px; background: var(--rs-wash); font-size: 12px; color: var(--rs-dim); }
+.rs-studio .rs-guide summary { cursor: pointer; font-weight: 560; color: var(--text-normal); }
+.rs-studio .rs-guide ul { margin: 6px 0 0; padding-left: 16px; line-height: 1.55; }
+.rs-studio .rs-guide li { overflow-wrap: anywhere; }
+.modal.rs-guide-modal { width: min(700px,94vw); }
+.rs-guide-tabs { gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+.rs-guide-body { max-height: 60vh; }
+.rs-guide-sec { margin-bottom: 14px; }
+.rs-guide-sec h4 { margin: 4px 0 8px; font-size: 13.5px; font-weight: 640; color: var(--text-normal); }
+.rs-guide-sec ul { margin: 0; padding-left: 18px; line-height: 1.6; font-size: 13px; color: var(--rs-dim); }
+.rs-guide-sec li { margin-bottom: 5px; overflow-wrap: anywhere; }
+.rs-guide-sec li strong { color: var(--text-normal); }
+.rs-guide-table-wrap { overflow-x: auto; }
+.rs-guide-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.rs-guide-table th, .rs-guide-table td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--rs-rule); vertical-align: top; }
+.rs-guide-table th { color: var(--text-normal); font-weight: 620; background: var(--rs-wash); }
+.rs-guide-table td { color: var(--rs-dim); }
+.rs-guide-code-head { justify-content: space-between; margin-bottom: 4px; }
+.rs-guide-code-head h4 { margin: 0; }
+.rs-code { margin: 0; padding: 10px 12px; border: 1px solid var(--rs-rule); border-radius: 7px; background: var(--background-secondary); font: 12px/1.55 var(--font-monospace); overflow-x: auto; white-space: pre; user-select: text; }
 .rs-studio .rs-count { overflow-wrap: anywhere; text-align: left; }
 .rs-studio .rs-scroll > select { margin-block: 10px; width: 100%; }
 .rs-studio .rs-foot { margin-top: 12px; }

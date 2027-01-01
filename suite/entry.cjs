@@ -8,7 +8,8 @@ const records="record-studio:", planner="daily-planner-custom:";
 const steps=studio?[
   ["sticky-note",en?"Capture a thought":"한 줄 남기기",en?"Try “Look up the exhibition dates”. A title is enough. Save when ready.":"‘전시 일정 알아보기’처럼 제목만 적어도 됩니다. 내용은 나중에 채우세요.",records+"new"],
   ["layout-list",en?"Choose a form":"양식 고르기",en?"Try a book or a place. Fill only what matters today.":"독서나 장소를 찾아보세요. 오늘 필요한 항목부터 채우면 됩니다.",records+"pick"],
-  ["library",en?"Find it again":"내 기록 찾기",en?"Search by title in Record Studio. Open a result to add a source or a date.":"기록실에서 제목을 검색하세요. 기록을 열어 출처나 날짜를 덧붙일 수 있습니다.",records+"open"]
+  ["library",en?"Find it again":"내 기록 찾기",en?"Search by title in Record Studio. Open a result to add a source or a date.":"기록실에서 제목을 검색하세요. 기록을 열어 출처나 날짜를 덧붙일 수 있습니다.",records+"open"],
+  ["book-open",en?"Forms & syntax guide":"양식 작성법과 문법 가이드",en?"See field types, JSON pack rules, search syntax and file format.":"항목 유형, 양식 JSON 문법, 검색·연결 방법과 저장 형식을 확인하세요.",records+"guide"]
 ]:[
   ["calendar-days",en?"Open your day":"오늘 펼치기",en?"Check the date, then double-click an empty slot to choose a start time.":"날짜를 확인한 뒤 원하는 시간대의 빈 곳을 두 번 클릭해 보세요.",planner+"open-timeline"],
   ["plus",en?"Add a task":"빠른 추가",en?"Type “09:00-09:30 Read” and press Enter. Check the day and daily note folder first.":"‘09:00-09:30 독서’를 입력하고 Enter를 누르세요. 날짜와 데일리 노트 폴더를 먼저 확인하세요.",planner+"quick-add"],
@@ -65,6 +66,10 @@ module.exports=class Threadmark extends Base{
         this.containerEl.empty();
         plugin.threadmarkLanguage(this.containerEl);
         new Setting(this.containerEl).setName(title).addButton(b=>b.setButtonText(en?"Open":"열기").onClick(open));
+        new Setting(this.containerEl)
+          .setName(en?"Forms & syntax guide":"사용법과 양식 문법 가이드")
+          .setDesc(en?"Field types, JSON pack syntax, search shortcuts and Markdown format.":"항목 입력 문법, 양식 JSON 규칙, 검색·연결 방법과 저장 형식을 확인합니다.")
+          .addButton(b=>b.setButtonText(en?"Open":"열기").onClick(()=>plugin.app.commands?.executeCommandById?.(records+"guide")));
       }
     }(this.app,this));
     this.addCommand({id:"getting-started",name:title,callback:open});

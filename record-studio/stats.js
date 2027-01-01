@@ -264,3 +264,4 @@ function compute(q,p,planner,today=localDay()){
   return {...info,items,groups,series,profile,total,value:value(total),from,to,summary,valueOf:value};
 }
 module.exports={initial,choices,validReport,statsId,reportPatch,linked,periods,sources,compute,statistics,validate,bounds,duration,matrix,toolQuery};
+
