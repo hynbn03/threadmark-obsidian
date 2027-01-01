@@ -8,7 +8,7 @@ const { inherit } = require("./context");
 const { isDate } = require("./facets");
 const { templates, extensions } = require("./templates");
 const { VIEW, EXPLORE, capture, presetFields, initialFilter, catalogOrder, localDay } = require("./model");
-const { appendTaskToBody } = require("./task-utils");
+const { appendTaskToBody, formatTaskText } = require("./task-utils");
 const { registerPlanner } = require("./planner");
 const { enhance } = require("./specialties");
 const {observe,attach,linkFor,inspect}=require("./links");
@@ -581,7 +581,8 @@ module.exports = class Studio extends Plugin {
   }
   async openTodayDailyNote(initialTask = "", opts = {}) {
     const today = localDay();
-    const taskText = String(initialTask ?? "").trim();
+    const rawTask = String(initialTask ?? "").trim();
+    const taskText = rawTask ? formatTaskText(rawTask, { priority: opts.priority, due: opts.due }) : "";
     const shouldOpen = opts.open !== false;
     const isTodayDaily = r => r && r.type === "daily-log" && (r.fields?.day === today || (r.title || "").trim() === today);
     let target = (this.rows || []).find(isTodayDaily) || null;

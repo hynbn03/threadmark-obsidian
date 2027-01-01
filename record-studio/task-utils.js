@@ -12,9 +12,92 @@ const ANY_HEADING_RE = /^\s*#{1,6}\s+/;
 const FENCE_OPEN_RE = /^\s*(`{3,}|~{3,})/;
 
 const TASK_NON_EMPTY_RE = /^\s*(?:[-*+]|\d+\.)\s+\[([ xX])\]\s+(\S.*)$/;
-const TASK_TOGGLE_NON_EMPTY_RE = /^(\s*(?:[-*+]|\d+\.)\s+\[)([ xX])(\]\s+\S.*)$/;
+const TASK_TOGGLE_NON_EMPTY_RE = /^(\s*(?:[-*+]|\d+\.)\s+\[)([ xX])(\]\s+)(\S.*)$/;
 const TASK_TOGGLE_ANY_RE = /^(\s*(?:[-*+]|\d+\.)\s+\[)([ xX])(\](?:\s.*)?)$/;
 const TASK_EMPTY_RE = /^\s*(?:[-*+]|\d+\.)\s+\[[ xX]\]\s*$/;
+const TASKS_FENCE_OPEN_RE = /^\s*(`{3,}|~{3,})\s*tasks\b/i;
+const TEMPLATER_LINE_RE = /^\s*<%[\s\S]*%>\s*$/;
+const HR_LINE_RE = /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/;
+const DUE_DATE_RE = /📅\s*(\d{4}-\d{2}-\d{2})/;
+const DONE_DATE_RE = /✅\s*(\d{4}-\d{2}-\d{2})/;
+const INLINE_TAG_RE = /(?:^|\s)#([\p{L}\p{N}_/-]+)/gu;
+const ANY_PRIORITY_EMOJI_RE = /(?:🔺|⏫|🔼|🔽|⏬|⬆️?|⬇️?)/gu;
+
+const PRIORITY_LEVELS = Object.freeze([
+  Object.freeze({ id: 'highest', label: '최상', emoji: '🔺', rank: 5 }),
+  Object.freeze({ id: 'high', label: '높음', emoji: '⏫', rank: 4 }),
+  Object.freeze({ id: 'medium', label: '보통', emoji: '🔼', rank: 3 }),
+  Object.freeze({ id: 'none', label: '일반', emoji: '', rank: 2 }),
+  Object.freeze({ id: 'low', label: '낮음', emoji: '🔽', rank: 1 }),
+  Object.freeze({ id: 'lowest', label: '최하', emoji: '⏬', rank: 0 })
+]);
+
+const PRIORITY_BY_ID = new Map(PRIORITY_LEVELS.map(p => [p.id, p]));
+const PRIORITY_FROM_EMOJI = new Map([
+  ['🔺', 'highest'],
+  ['⏫', 'high'],
+  ['⬆️', 'high'],
+  ['⬆', 'high'],
+  ['🔼', 'medium'],
+  ['🔽', 'low'],
+  ['⏬', 'lowest'],
+  ['⬇️', 'lowest'],
+  ['⬇', 'lowest']
+]);
+
+function parseTaskLineMeta(rawText) {
+  const source = String(rawText ?? '').trim();
+  let priority = 'none';
+  for (const match of source.matchAll(ANY_PRIORITY_EMOJI_RE)) {
+    const mapped = PRIORITY_FROM_EMOJI.get(match[0]);
+    if (mapped) {
+      priority = mapped;
+      break;
+    }
+  }
+  const priorityInfo = PRIORITY_BY_ID.get(priority) || PRIORITY_BY_ID.get('none');
+  const dueMatch = DUE_DATE_RE.exec(source);
+  const doneMatch = DONE_DATE_RE.exec(source);
+  const tags = [];
+  const seenTags = new Set();
+  for (const m of source.matchAll(INLINE_TAG_RE)) {
+    const t = m[1];
+    if (t && !seenTags.has(t)) {
+      seenTags.add(t);
+      tags.push(t);
+    }
+  }
+  const cleanText = source
+    .replace(ANY_PRIORITY_EMOJI_RE, ' ')
+    .replace(/📅\s*\d{4}-\d{2}-\d{2}/g, ' ')
+    .replace(/✅\s*\d{4}-\d{2}-\d{2}/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return {
+    priority: priorityInfo.id,
+    priorityRank: priorityInfo.rank,
+    due: dueMatch ? dueMatch[1] : '',
+    doneDate: doneMatch ? doneMatch[1] : '',
+    tags,
+    cleanText
+  };
+}
+
+function formatTaskText(text, meta = {}) {
+  const raw = String(text ?? '').replace(/[\r\n]+/g, ' ').trim();
+  if (!raw) return '';
+  const existing = parseTaskLineMeta(raw);
+  const base = existing.cleanText || raw.replace(ANY_PRIORITY_EMOJI_RE, '').trim();
+  const priorityId = meta.priority !== undefined ? (PRIORITY_BY_ID.has(meta.priority) ? meta.priority : 'none') : existing.priority;
+  const due = meta.due !== undefined ? String(meta.due ?? '').trim() : existing.due;
+  const doneDate = meta.doneDate !== undefined ? String(meta.doneDate ?? '').trim() : existing.doneDate;
+  const emoji = PRIORITY_BY_ID.get(priorityId)?.emoji || '';
+  const parts = [base];
+  if (/^\d{4}-\d{2}-\d{2}$/.test(due)) parts.push(`📅 ${due}`);
+  if (emoji) parts.push(emoji);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(doneDate)) parts.push(`✅ ${doneDate}`);
+  return parts.join(' ').trim();
+}
 
 function splitLinesPreserveEol(text) {
   const parts = String(text ?? '').split(/(\r?\n)/);
@@ -122,14 +205,15 @@ function parseTaskStats(body) {
   return { done, total };
 }
 
-function extractOpenTasks(body, max = 12) {
+function extractTasks(body, opts = {}) {
+  const { includeDone = false, max = Infinity } = opts || {};
   if (typeof body !== 'string' || !body || max <= 0) return [];
   const { content } = splitFrontmatter(body);
   const lines = content.split(/\r?\n/);
   let fence = null;
   let inSummary = false;
   let seen = 0;
-  const open = [];
+  const tasks = [];
 
   for (const line of lines) {
     const trimmed = line.trim();
@@ -153,13 +237,32 @@ function extractOpenTasks(body, max = 12) {
     const match = TASK_NON_EMPTY_RE.exec(line);
     if (!match) continue;
     const idx = seen++;
-    if (match[1] === ' ') {
-      open.push({ index: idx, text: match[2].trim() });
-      if (open.length >= max) break;
-    }
+    const done = match[1].toLowerCase() === 'x';
+    if (!includeDone && done) continue;
+    const rawText = match[2].trim();
+    const meta = parseTaskLineMeta(rawText);
+    tasks.push({
+      index: idx,
+      done,
+      rawText,
+      cleanText: meta.cleanText,
+      priority: meta.priority,
+      priorityRank: meta.priorityRank,
+      due: meta.due,
+      doneDate: meta.doneDate,
+      tags: meta.tags
+    });
+    if (tasks.length >= max) break;
   }
 
-  return open;
+  return tasks;
+}
+
+function extractOpenTasks(body, max = 12) {
+  return extractTasks(body, { includeDone: false, max }).map(item => ({
+    ...item,
+    text: item.rawText
+  }));
 }
 
 function toggleTaskAtIndex(rawMarkdown, taskIndex, includeEmpty = false) {
@@ -198,7 +301,8 @@ function toggleTaskAtIndex(rawMarkdown, taskIndex, includeEmpty = false) {
     if (!match) continue;
     if (seen === taskIndex) {
       const toggled = match[2] === ' ' ? 'x' : ' ';
-      lines[i].text = match[1] + toggled + match[3];
+      const rest = includeEmpty ? match[3] : match[3] + match[4];
+      lines[i].text = match[1] + toggled + rest;
       return prefix + joinLinesPreserveEol(lines);
     }
     seen++;
@@ -207,9 +311,73 @@ function toggleTaskAtIndex(rawMarkdown, taskIndex, includeEmpty = false) {
   return null;
 }
 
-function appendTaskToBody(body, taskText) {
+function updateTasksInMarkdown(rawMarkdown, ops) {
+  if (typeof rawMarkdown !== 'string' || !Array.isArray(ops) || ops.length === 0) return null;
+  const opMap = new Map();
+  for (const op of ops) {
+    if (op && Number.isInteger(op.index) && op.index >= 0) {
+      opMap.set(op.index, op);
+    }
+  }
+  if (opMap.size === 0) return null;
+
+  const { prefix, content } = splitFrontmatter(rawMarkdown);
+  const lines = splitLinesPreserveEol(content);
+  let fence = null;
+  let inSummary = false;
+  let seen = 0;
+  let changed = false;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].text;
+    const trimmed = line.trim();
+    if (!fence) {
+      if (trimmed === SUMMARY_START) {
+        inSummary = true;
+        continue;
+      }
+      if (inSummary) {
+        if (trimmed === SUMMARY_END) inSummary = false;
+        continue;
+      }
+    }
+    const nextFence = updateFenceState(line, fence);
+    if (nextFence !== fence) {
+      fence = nextFence;
+      continue;
+    }
+    if (fence) continue;
+
+    const match = TASK_TOGGLE_NON_EMPTY_RE.exec(line);
+    if (!match) continue;
+    const idx = seen++;
+    const op = opMap.get(idx);
+    if (!op) continue;
+
+    const nextMark = op.checked === undefined ? match[2] : (op.checked ? 'x' : ' ');
+    let nextBody = match[4];
+    if (op.priority !== undefined || op.due !== undefined || op.doneDate !== undefined) {
+      const formatted = formatTaskText(match[4], {
+        priority: op.priority,
+        due: op.due,
+        doneDate: op.doneDate
+      });
+      if (formatted) nextBody = formatted;
+    }
+    const nextLine = match[1] + nextMark + match[3] + nextBody;
+    if (nextLine !== line) {
+      lines[i].text = nextLine;
+      changed = true;
+    }
+  }
+
+  return changed ? prefix + joinLinesPreserveEol(lines) : null;
+}
+
+function appendTaskToBody(body, taskText, meta) {
   const source = typeof body === 'string' ? body : '';
-  const task = String(taskText ?? '').replace(/[\r\n]+/g, ' ').trim();
+  const rawTask = String(taskText ?? '').replace(/[\r\n]+/g, ' ').trim();
+  const task = meta ? formatTaskText(rawTask, meta) : rawTask;
   if (!task) return source;
 
   const { prefix, content } = splitFrontmatter(source);
@@ -329,10 +497,164 @@ function appendTaskToBody(body, taskText) {
   return prefix + `${trimmed}${glue}${taskLine}${trailingEol}`;
 }
 
+function normalizeTaskKey(text) {
+  return parseTaskLineMeta(text).cleanText.normalize('NFC').toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+function appendTasksToBody(body, taskTexts, opts = {}) {
+  let out = typeof body === 'string' ? body : '';
+  if (!Array.isArray(taskTexts) || taskTexts.length === 0) return out;
+  const dedupe = Boolean(opts.dedupe);
+  const seen = new Set();
+  if (dedupe) {
+    for (const existing of extractTasks(out, { includeDone: true })) {
+      const key = normalizeTaskKey(existing.rawText);
+      if (key) seen.add(key);
+    }
+  }
+  for (const item of taskTexts) {
+    const text = typeof item === 'string' ? item : item?.text;
+    const meta = typeof item === 'object' && item ? { priority: item.priority, due: item.due } : undefined;
+    const raw = String(text ?? '').replace(/[\r\n]+/g, ' ').trim();
+    if (!raw) continue;
+    if (dedupe) {
+      const key = normalizeTaskKey(raw);
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+    }
+    out = appendTaskToBody(out, raw, meta);
+  }
+  return out;
+}
+
+function analyzeLegacyTemplateLines(content) {
+  const lines = splitLinesPreserveEol(content);
+  const remove = new Set();
+  const tasksRanges = [];
+  let tasksBlocks = 0;
+  let templaterLines = 0;
+  let emptyTasks = 0;
+  let orphanRules = 0;
+
+  let fence = null;
+  let inSummary = false;
+  let tasksStart = -1;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].text;
+    const trimmed = line.trim();
+    if (!fence) {
+      if (trimmed === SUMMARY_START) {
+        inSummary = true;
+        continue;
+      }
+      if (inSummary) {
+        if (trimmed === SUMMARY_END) inSummary = false;
+        continue;
+      }
+      const tasksOpen = TASKS_FENCE_OPEN_RE.exec(line);
+      if (tasksOpen) {
+        fence = { char: tasksOpen[1][0], len: tasksOpen[1].length, isTasks: true };
+        tasksStart = i;
+        remove.add(i);
+        continue;
+      }
+    }
+    const nextFence = updateFenceState(line, fence);
+    if (fence?.isTasks) {
+      remove.add(i);
+      if (!nextFence) {
+        tasksRanges.push([tasksStart, i]);
+        tasksBlocks++;
+        tasksStart = -1;
+        fence = null;
+      }
+      continue;
+    }
+    if (nextFence !== fence) {
+      fence = nextFence;
+      continue;
+    }
+    if (fence) continue;
+
+    if (TEMPLATER_LINE_RE.test(line)) {
+      remove.add(i);
+      templaterLines++;
+    } else if (TASK_EMPTY_RE.test(line)) {
+      remove.add(i);
+      emptyTasks++;
+    }
+  }
+
+  if (fence?.isTasks && tasksStart !== -1) {
+    tasksRanges.push([tasksStart, lines.length - 1]);
+    tasksBlocks++;
+  }
+
+  for (const [start, end] of tasksRanges) {
+    let prev = start - 1;
+    while (prev >= 0 && lines[prev].text.trim() === '') prev--;
+    if (prev >= 0 && !remove.has(prev) && HR_LINE_RE.test(lines[prev].text)) {
+      remove.add(prev);
+      orphanRules++;
+    }
+    let next = end + 1;
+    while (next < lines.length && lines[next].text.trim() === '') next++;
+    if (next < lines.length && !remove.has(next) && HR_LINE_RE.test(lines[next].text)) {
+      remove.add(next);
+      orphanRules++;
+    }
+  }
+
+  return {
+    lines,
+    remove,
+    tasksBlocks,
+    templaterLines,
+    emptyTasks,
+    orphanRules,
+    hasNoise: tasksBlocks > 0 || templaterLines > 0 || emptyTasks > 0
+  };
+}
+
+function detectLegacyTemplateNoise(rawMarkdown) {
+  if (typeof rawMarkdown !== 'string' || !rawMarkdown) {
+    return { hasNoise: false, tasksBlocks: 0, templaterLines: 0, emptyTasks: 0, orphanRules: 0 };
+  }
+  const { content } = splitFrontmatter(rawMarkdown);
+  const { hasNoise, tasksBlocks, templaterLines, emptyTasks, orphanRules } = analyzeLegacyTemplateLines(content);
+  return { hasNoise, tasksBlocks, templaterLines, emptyTasks, orphanRules };
+}
+
+function cleanLegacyTemplateNoise(rawMarkdown) {
+  if (typeof rawMarkdown !== 'string' || !rawMarkdown) return rawMarkdown;
+  const { prefix, content } = splitFrontmatter(rawMarkdown);
+  const { lines, remove, hasNoise } = analyzeLegacyTemplateLines(content);
+  if (!hasNoise) return rawMarkdown;
+  const kept = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (!remove.has(i)) kept.push(lines[i]);
+  }
+  const eol = /\r\n/.test(rawMarkdown) ? '\r\n' : '\n';
+  let cleaned = joinLinesPreserveEol(kept);
+  const multiBlankRe = eol === '\r\n' ? /(?:\r\n){3,}/g : /\n{3,}/g;
+  cleaned = cleaned.replace(multiBlankRe, eol + eol);
+  cleaned = cleaned.replace(/^(?:\r?\n)+/, '');
+  return prefix + cleaned;
+}
+
 module.exports = {
+  PRIORITY_LEVELS,
   filterDisplayTags,
+  parseTaskLineMeta,
   parseTaskStats,
+  extractTasks,
   extractOpenTasks,
+  formatTaskText,
   toggleTaskAtIndex,
-  appendTaskToBody
+  updateTasksInMarkdown,
+  appendTaskToBody,
+  appendTasksToBody,
+  detectLegacyTemplateNoise,
+  cleanLegacyTemplateNoise
 };

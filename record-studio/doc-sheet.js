@@ -8,6 +8,7 @@ const { validPath, extraHeader } = require("./store");
 const wellness = require("./wellness");
 const { clockField, readClock } = require("./clock");
 const { parseTaskStats, appendTaskToBody } = require("./task-utils");
+const { createNoteTaskSection } = require("./task-panel");
 
 const HOST_CLS = "rs-doc-host";
 const PROMPT_CLS = "rs-doc-prompt-host";
@@ -315,11 +316,12 @@ class DocSheetController {
       }).open();
     };
 
-    const taskPill = top.createSpan({ cls: "rs-doc-tasks", attr: { title: "할 일 진행 현황" } });
+    const taskPill = top.createSpan({ cls: "rs-doc-tasks", attr: { title: "할 일 보드 열기/닫기" } });
     const taskPillText = taskPill.createSpan({ cls: "rs-doc-tasks-text" });
     const taskBar = taskPill.createSpan({ cls: "rs-doc-tasks-bar" });
     const taskBarFill = taskBar.createSpan({ cls: "rs-doc-tasks-fill" });
 
+    let noteTaskPanel = null;
     let taskAddRow = null;
     let taskAddInput = null;
     const syncTaskPill = (bodyStr) => {
@@ -335,20 +337,20 @@ class DocSheetController {
       return stats;
     };
     const initialTaskStats = syncTaskPill(currentRow.body);
+    taskPill.addEventListener("click", () => {
+      if (noteTaskPanel) noteTaskPanel.toggleOpen();
+    });
 
     let taskAddBtn = null;
-    if (initialTaskStats.total > 0 || currentRow.type === "daily-log") {
+    if (initialTaskStats.total > 0 && currentRow.type !== "daily-log") {
       taskAddBtn = top.createEl("button", {
         cls: "rs-doc-task-btn",
-        attr: { type: "button", title: "할 일 빠르게 추가", "aria-label": "할 일 빠르게 추가" }
+        attr: { type: "button", title: "할 일 보드 열기/닫기", "aria-label": "할 일 보드 열기/닫기" }
       });
-      setIcon(taskAddBtn.createSpan({ attr: { "aria-hidden": "true" } }), "plus");
+      setIcon(taskAddBtn.createSpan({ attr: { "aria-hidden": "true" } }), "check-square");
       taskAddBtn.createSpan({ text: "할 일" });
       taskAddBtn.onclick = () => {
-        if (!taskAddRow) return;
-        const opening = taskAddRow.hidden;
-        taskAddRow.hidden = !opening;
-        if (opening) taskAddInput?.focus();
+        if (noteTaskPanel) noteTaskPanel.toggleOpen();
       };
     }
 
@@ -356,11 +358,12 @@ class DocSheetController {
 
     const tools = strip(top, "rs-doc-actions");
     const isWriting = Boolean(type.writing);
-    let reflectOn = isWriting
+    const skipAutoReflect = isWriting || type.id === "daily-log";
+    let reflectOn = skipAutoReflect
       ? Boolean(typeof currentRow.body === "string" && currentRow.body.includes(SUMMARY_START))
       : p.prefs.autoReflect !== false;
     const toggleReflect = async () => {
-      if (isWriting) {
+      if (skipAutoReflect) {
         reflectOn = !reflectOn;
         if (reflectOn) await persist({});
         return;
@@ -392,11 +395,9 @@ class DocSheetController {
       menu.addItem(i => i.setIcon(reflectOn ? "check" : "file-check-2")
         .setTitle(reflectOn ? "본문 요약 반영 켜짐" : "본문 요약 반영")
         .onClick(() => { void toggleReflect(); }));
-      if (taskAddBtn) {
-        menu.addItem(i => i.setIcon("plus-square").setTitle("할 일 빠르게 추가").onClick(() => {
-          if (!taskAddRow) return;
-          taskAddRow.hidden = false;
-          taskAddInput?.focus();
+      if (noteTaskPanel) {
+        menu.addItem(i => i.setIcon("check-square").setTitle(noteTaskPanel.isOpen() ? "할 일 보드 닫기" : "할 일 보드 열기").onClick(() => {
+          noteTaskPanel.toggleOpen();
         }));
       }
       menu.addSeparator();
@@ -772,7 +773,7 @@ class DocSheetController {
       currentRow = saved;
       dirty = false;
       star.ariaPressed = String(saved.starred);
-      if (isWriting) {
+      if (skipAutoReflect) {
         if (typeof saved.body === "string" && saved.body.includes(SUMMARY_START)) reflectOn = true;
         reflectBtn.ariaPressed = String(reflectOn);
       } else {
@@ -796,6 +797,7 @@ class DocSheetController {
       if (reviewInput.value !== (saved.review || "")) reviewInput.value = saved.review || "";
       syncReviewEmpty();
       syncTaskPill(saved.body);
+      noteTaskPanel?.update(saved);
       syncExtrasLayout();
       updateMetric();
     };
@@ -816,8 +818,8 @@ class DocSheetController {
         tags: tags(tagInput.value),
         review: reviewInput.value
       };
-      const shouldReflect = nextForm.writing
-        ? (isWriting ? reflectOn : Boolean(typeof nextRow.body === "string" && nextRow.body.includes(SUMMARY_START)))
+      const shouldReflect = (nextForm.writing || nextType === "daily-log")
+        ? (skipAutoReflect ? reflectOn : Boolean(typeof nextRow.body === "string" && nextRow.body.includes(SUMMARY_START)))
         : (p.prefs.autoReflect !== false);
       if (shouldReflect) {
         nextRow.body = syncBodyFields(nextRow.body, nextRow, nextForm);
@@ -848,7 +850,7 @@ class DocSheetController {
           currentRow = saved;
           dirty = false;
           this.recentSaves.set(path, Date.now() + 350);
-          const savedMsg = isWriting && !reflectOn ? "저장됨" : "문서에 반영됨";
+          const savedMsg = skipAutoReflect && !reflectOn ? "저장됨" : "문서에 반영됨";
           if (status.isConnected) status.textContent = savedMsg;
           const entry = this.leaves.get(leaf);
           if (entry) entry.raw = saved.raw;
@@ -884,13 +886,48 @@ class DocSheetController {
       }, 650));
     };
 
+    const mutateFile = async (fn) => {
+      if (dirty) await persist({});
+      const path = file.path;
+      return this.enqueuePath(path, async () => {
+        this.savingPaths.add(path);
+        try {
+          await p.app.vault.process(file, fn);
+          const fresh = await p.store.read(file, false);
+          if (fresh) {
+            currentRow = fresh;
+            p.setRow?.(fresh);
+            this.recentSaves.set(path, Date.now() + 350);
+            const entry = this.leaves.get(leaf);
+            if (entry) {
+              entry.raw = fresh.raw;
+              for (const syncFn of entry.syncers || []) syncFn(fresh);
+            } else {
+              syncTaskPill(fresh.body);
+              noteTaskPanel?.update(fresh);
+            }
+          }
+        } finally {
+          this.savingPaths.delete(path);
+        }
+      });
+    };
+
+    noteTaskPanel = createNoteTaskSection(bodyWrap, {
+      p,
+      file,
+      type,
+      getRow: () => currentRow,
+      mutateFile
+    });
+
     bodyWrap.addEventListener("input", e => {
-      if (e.target === taskAddInput) return;
+      if (e.target === taskAddInput || e.target?.closest?.(".rs-tp")) return;
       updateMetric();
       schedule();
     });
     bodyWrap.addEventListener("change", e => {
-      if (e.target === taskAddInput) return;
+      if (e.target === taskAddInput || e.target?.closest?.(".rs-tp")) return;
       syncExtrasLayout();
       updateMetric();
       dirty = true;
@@ -903,6 +940,7 @@ class DocSheetController {
     });
     bodyWrap.addEventListener("keydown", e => {
       if (e.isComposing || e.keyCode === 229) return;
+      if (e.target?.closest?.(".rs-tp")) return;
       const target = e.target;
       if (e.key === "Escape") {
         e.preventDefault();

@@ -815,6 +815,8 @@ body[data-rs-motion="off"] :is(.rs-doc-card, .rs-doc-status, .rs-doc-kind, .rs-d
   gap: 5px;
   padding: 2px 7px;
   border-radius: 999px;
+  cursor: pointer;
+  transition: background-color 120ms ease;
   font-size: 11px;
   font-weight: 560;
   color: var(--rs-dim);
@@ -831,6 +833,16 @@ body[data-rs-motion="off"] :is(.rs-doc-card, .rs-doc-status, .rs-doc-kind, .rs-d
 .rs-doc-tasks.is-done {
   color: var(--color-green, #34a853);
   background: color-mix(in srgb, var(--color-green, #34a853) 14%, transparent);
+}
+
+.rs-doc-task-panel {
+  margin-top: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--background-modifier-border);
+}
+
+.rs-doc-task-panel[hidden] {
+  display: none !important;
 }
 
 .rs-doc-tasks-bar {

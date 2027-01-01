@@ -2199,3 +2199,424 @@ button.rs-home-form-add:hover {
     grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
   }
 }
+
+/* ===== No-code Task Panel (Home + Inline Doc Sheet) ===== */
+.rs-tp {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.rs-tp-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+}
+.rs-tp-pills,
+.rs-tp-head-right,
+.rs-tp-filters,
+.rs-tp-filters-right,
+.rs-tp-ctx-actions,
+.rs-tp-batch,
+.rs-tp-meta {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.rs-tp-filters {
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.rs-tp-filters-right {
+  margin-left: auto;
+  gap: 5px;
+}
+button.rs-tp-pill,
+button.rs-tp-util,
+button.rs-tp-ctx-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--text-normal) 10%, transparent);
+  background: transparent;
+  box-shadow: none;
+  font-size: 11.5px;
+  font-weight: 520;
+  color: var(--rs-dim, var(--text-muted));
+  white-space: nowrap;
+  cursor: pointer;
+}
+button.rs-tp-pill:hover,
+button.rs-tp-util:hover,
+button.rs-tp-ctx-btn:hover {
+  background: var(--rs-hover, var(--background-modifier-hover));
+  color: var(--text-normal);
+}
+button.rs-tp-pill[aria-pressed="true"],
+button.rs-tp-util.is-active,
+button.rs-home-link.is-active {
+  background: var(--rs-tint, color-mix(in srgb, var(--interactive-accent) 14%, transparent));
+  border-color: color-mix(in srgb, var(--interactive-accent) 45%, transparent);
+  color: var(--text-normal);
+  font-weight: 600;
+}
+button.rs-tp-ctx-btn {
+  border-radius: 6px;
+  color: var(--text-accent);
+  border-color: color-mix(in srgb, var(--interactive-accent) 30%, transparent);
+  background: color-mix(in srgb, var(--interactive-accent) 7%, transparent);
+}
+button.rs-tp-ctx-btn.is-clean {
+  color: var(--text-warning, var(--text-muted));
+  border-color: color-mix(in srgb, var(--text-warning, #d97706) 35%, transparent);
+  background: color-mix(in srgb, var(--text-warning, #d97706) 8%, transparent);
+}
+.rs-tp-select {
+  height: 24px;
+  padding: 0 22px 0 8px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--text-normal) 10%, transparent);
+  background-color: transparent;
+  color: var(--rs-dim, var(--text-muted));
+  font-size: 11.5px;
+  box-shadow: none;
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='11' viewBox='0 0 24 24' fill='none' stroke='%23949ba8' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 6px center;
+  background-size: 11px 11px;
+  cursor: pointer;
+}
+.rs-tp-select:hover {
+  background-color: var(--rs-hover, var(--background-modifier-hover));
+  color: var(--text-normal);
+}
+
+/* Composer */
+.rs-tp-composer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 3px 6px 3px 10px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--text-normal) 10%, transparent);
+  background: var(--background-secondary);
+}
+.rs-tp-composer:focus-within {
+  border-color: color-mix(in srgb, var(--interactive-accent) 55%, var(--background-modifier-border));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--interactive-accent) 12%, transparent);
+}
+.rs-tp-composer-icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--text-faint);
+}
+.rs-tp-composer-icon svg {
+  width: 14px;
+  height: 14px;
+}
+:is(.rs-view, .rs-doc-card) input.rs-tp-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 28px;
+  padding: 0 2px;
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  font-size: 13.5px;
+  color: var(--text-normal);
+}
+:is(.rs-view, .rs-doc-card) input.rs-tp-input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+button.rs-tp-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--text-normal) 10%, transparent);
+  background: color-mix(in srgb, var(--background-primary) 75%, transparent);
+  box-shadow: none;
+  font-size: 11.5px;
+  font-weight: 540;
+  color: var(--rs-dim, var(--text-muted));
+  white-space: nowrap;
+  cursor: pointer;
+}
+button.rs-tp-chip:hover {
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+button.rs-tp-chip.is-set {
+  color: var(--text-accent);
+  border-color: color-mix(in srgb, var(--interactive-accent) 40%, transparent);
+  background: color-mix(in srgb, var(--interactive-accent) 10%, transparent);
+}
+
+/* Batch bar */
+.rs-tp-batch {
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--interactive-accent) 30%, transparent);
+  background: color-mix(in srgb, var(--interactive-accent) 8%, var(--background-secondary));
+}
+.rs-tp-batch-count {
+  font-size: 11.5px;
+  font-weight: 560;
+  color: var(--text-muted);
+  margin-right: auto;
+  padding-inline: 4px;
+  font-variant-numeric: tabular-nums;
+}
+button.rs-tp-batch-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 5px;
+  border: 1px solid color-mix(in srgb, var(--text-normal) 11%, transparent);
+  background: color-mix(in srgb, var(--background-primary) 80%, transparent);
+  box-shadow: none;
+  font-size: 11.5px;
+  font-weight: 540;
+  color: var(--text-normal);
+  cursor: pointer;
+}
+button.rs-tp-batch-btn:hover:enabled {
+  background: var(--background-modifier-hover);
+}
+button.rs-tp-batch-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+button.rs-tp-batch-btn.is-primary {
+  background: var(--interactive-accent);
+  border-color: var(--interactive-accent);
+  color: var(--text-on-accent);
+}
+button.rs-tp-batch-btn.is-primary:hover:enabled {
+  filter: brightness(1.06);
+}
+
+/* Task rows */
+.rs-tp-list {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--background-modifier-border);
+}
+.rs-tp-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 34px;
+  padding: 4px 6px;
+  border-bottom: 1px solid color-mix(in srgb, var(--text-normal) 7%, transparent);
+  transition: background-color 110ms ease;
+}
+.rs-tp-row:hover {
+  background: var(--background-modifier-hover);
+}
+.rs-tp-row.is-selected {
+  background: color-mix(in srgb, var(--interactive-accent) 10%, transparent);
+}
+.rs-tp-check {
+  flex: none;
+  margin: 0;
+  cursor: pointer;
+}
+button.rs-tp-prio {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  height: 20px;
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-faint);
+  cursor: pointer;
+}
+button.rs-tp-prio.is-none {
+  width: 20px;
+  padding: 0;
+  opacity: 0;
+  transition: opacity 120ms ease, background-color 120ms ease;
+}
+button.rs-tp-prio.is-none svg {
+  width: 12px;
+  height: 12px;
+}
+.rs-tp-row:hover button.rs-tp-prio.is-none,
+.rs-tp-row:focus-within button.rs-tp-prio.is-none {
+  opacity: 0.7;
+}
+button.rs-tp-prio:hover {
+  background: color-mix(in srgb, var(--text-normal) 8%, transparent);
+  opacity: 1;
+}
+button.rs-tp-prio.is-highest,
+button.rs-tp-chip.is-highest {
+  color: var(--color-red, #e5534b);
+  background: color-mix(in srgb, var(--color-red, #e5534b) 13%, transparent);
+  border-color: color-mix(in srgb, var(--color-red, #e5534b) 32%, transparent);
+}
+button.rs-tp-prio.is-high,
+button.rs-tp-chip.is-high {
+  color: var(--color-orange, #d97706);
+  background: color-mix(in srgb, var(--color-orange, #d97706) 13%, transparent);
+  border-color: color-mix(in srgb, var(--color-orange, #d97706) 32%, transparent);
+}
+button.rs-tp-prio.is-medium,
+button.rs-tp-chip.is-medium {
+  color: var(--color-yellow, #ca8a04);
+  background: color-mix(in srgb, var(--color-yellow, #ca8a04) 13%, transparent);
+  border-color: color-mix(in srgb, var(--color-yellow, #ca8a04) 32%, transparent);
+}
+button.rs-tp-prio.is-low,
+button.rs-tp-chip.is-low {
+  color: var(--color-blue, #3b82f6);
+  background: color-mix(in srgb, var(--color-blue, #3b82f6) 13%, transparent);
+  border-color: color-mix(in srgb, var(--color-blue, #3b82f6) 32%, transparent);
+}
+button.rs-tp-prio.is-lowest,
+button.rs-tp-chip.is-lowest {
+  color: var(--text-muted);
+  background: color-mix(in srgb, var(--text-normal) 7%, transparent);
+}
+button.rs-tp-text {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: auto;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  text-align: left;
+  font-size: 13.5px;
+  font-weight: 460;
+  line-height: 1.45;
+  color: var(--text-normal);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+button.rs-tp-text:hover {
+  background: transparent;
+  color: var(--text-accent);
+}
+.rs-tp-row.is-done button.rs-tp-text {
+  color: var(--text-muted);
+  text-decoration: line-through;
+}
+.rs-tp-meta {
+  flex: none;
+  gap: 5px;
+  margin-left: auto;
+}
+button.rs-tp-due {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  border: 0;
+  background: color-mix(in srgb, var(--text-normal) 6%, transparent);
+  box-shadow: none;
+  font-size: 11px;
+  font-weight: 540;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+}
+button.rs-tp-due.is-empty {
+  width: 20px;
+  padding: 0;
+  background: transparent;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+button.rs-tp-due.is-empty svg {
+  width: 12px;
+  height: 12px;
+}
+.rs-tp-row:hover button.rs-tp-due.is-empty,
+.rs-tp-row:focus-within button.rs-tp-due.is-empty {
+  opacity: 0.7;
+}
+button.rs-tp-due.is-overdue {
+  color: var(--color-red, #e5534b);
+  background: color-mix(in srgb, var(--color-red, #e5534b) 14%, transparent);
+}
+button.rs-tp-due.is-today {
+  color: var(--color-orange, #d97706);
+  background: color-mix(in srgb, var(--color-orange, #d97706) 14%, transparent);
+}
+button.rs-tp-src {
+  max-width: 150px;
+  height: 21px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text-normal) 6%, transparent);
+  box-shadow: none;
+  font-size: 11px;
+  color: var(--rs-dim, var(--text-muted));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+button.rs-tp-src:hover {
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+button.rs-tp-more {
+  align-self: center;
+  height: 26px;
+  padding: 0 12px;
+  border: 1px solid color-mix(in srgb, var(--text-normal) 10%, transparent);
+  border-radius: 999px;
+  background: transparent;
+  box-shadow: none;
+  font-size: 12px;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+button.rs-tp-more:hover {
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+.rs-tp-empty {
+  font-size: 12.5px;
+  color: var(--text-faint);
+  padding: 4px 2px;
+}
+@media (hover: none) {
+  button.rs-tp-prio.is-none,
+  button.rs-tp-due.is-empty {
+    opacity: 0.65;
+  }
+}
