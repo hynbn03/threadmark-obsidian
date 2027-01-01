@@ -1,19 +1,82 @@
 # Threadmark for Obsidian
 
-**[설치 ZIP 다운로드 · Download Threadmark 1.8.2](https://github.com/hynbn03/threadmark-obsidian/releases/download/v1.8.2/Threadmark-1.8.2.zip)** · [All releases](https://github.com/hynbn03/threadmark-obsidian/releases)
+**기록실**에 자료를 모으고 **타임라인**에서 노트 속 할 일을 일정으로 옮기세요. 둘 중 하나만 설치해도 됩니다.
 
-노트에 적어 둔 할 일을 일간·주간 시간표로 옮기고, 같은 날의 기록을 함께 찾아보세요. 두 플러그인 중 필요한 것만 설치해도 됩니다.
+Collect notes in **Record Studio** and schedule Markdown tasks in **Threadmark Timeline**. Use either plugin on its own or both side by side.
 
-Schedule tasks from your Markdown notes and find related records by date. Install either plugin on its own, or use both together.
+**[설치 ZIP · Download 1.8.2](https://github.com/hynbn03/threadmark-obsidian/releases/download/v1.8.2/Threadmark-1.8.2.zip)** · [설치 방법](#한국어) · [Install](#english) · [한국어 설명서](suite/guide.ko.md) · [English guide](suite/guide.en.md)
 
-| Plugin | 용도 · Use | 설치 폴더 · Folder |
-| --- | --- | --- |
-| **Threadmark Timeline** | 일간·주간 일정, 미배정 작업, 반복 일정 · Plan your day or week, schedule unassigned tasks and manage recurring events. | `daily-planner-custom` |
-| **Record Studio** (기록실) | 메모, 양식, 장소, 여러 노트 비교 · Capture notes, save places and compare details across records. | `record-studio` |
+![Obsidian 왼쪽에 메모·논문·여행지 등 다섯 가지 기록, 오른쪽에 일간 일정이 열린 모습 · Record Studio beside the daily timeline](docs/overview.png)
 
-[한국어 설치 안내](#한국어) · [한국어 설명서](suite/guide.ko.md) · [변경 내역](suite/release.ko.md)
+*Obsidian 1.16.2에서 예시 노트로 촬영했습니다. · Captured in Obsidian 1.16.2 using sample notes.*
 
-[Install in English](#english) · [User guide](suite/guide.en.md) · [Changelog](suite/release.en.md)
+[주간 일정과 자동 배정](#threadmark-timeline) · [기록과 여행 동선](#record-studio) · [그래프와 통계](#charts-and-reports)
+
+## Threadmark Timeline
+
+**한 주를 한눈에.** 맨 위에는 종일 작업이, 아래에는 시간대별 일정이 보입니다. 카드를 다른 날로 끌면 예정일만 바꾸거나 하위 목록까지 다른 데일리 노트로 옮길 수 있습니다.
+
+**Plan the week.** All-day tasks sit above timed blocks. Drag a card to another day and choose whether to update just the date or move the task and its subtasks to that day's note.
+
+![월요일부터 일요일까지 업무·연구·운동·개인 일정이 색으로 구분된 주간 타임라인 · Weekly schedule with color-coded categories](docs/week.png)
+
+**전시 준비에 쓸 90분을 찾는다면?** 여러 노트에서 할 일을 모아 선택하세요. 아래 예시에서는 우선순위가 높은 인터뷰 읽기를 오전 회의 직후에 배정하고, 나머지 두 건은 점심 뒤에 제안합니다. 확정 전에 시각과 소요 시간을 확인할 수 있습니다.
+
+**Find 90 minutes for a gallery visit.** Select three tasks in the inbox. The preview puts the high-priority interview reading after the morning meeting and the other two tasks after lunch. Review the proposed times before applying them.
+
+| 미배정 작업함 · Inbox | 자동 배정 미리보기 · Scheduling preview |
+| --- | --- |
+| ![전시 준비로 검색해 인터뷰 읽기, 관람권 예매, 길 찾기를 선택한 화면 · Three selected tasks](docs/inbox.png) | ![선택한 작업을 오전 10시, 오후 1시, 1시 30분에 각각 30분씩 배정하는 제안 · Three proposed 30-minute slots](docs/auto-schedule.png) |
+
+## Record Studio
+
+**기록한 장소를 일정으로.** ‘해변의 작은 책방’에 방문 날짜와 시각, 이동 방법을 적습니다. 타임라인을 함께 켜면 **플래너 일정과 기록**에서 그날의 다른 일정과 연결된 기록을 함께 확인할 수 있습니다.
+
+**From a saved place to a plan.** Add a visit date, time and directions to a bookstore note. With both plugins enabled, open **Timeline Events & Records** to see the linked visit alongside that day's tasks.
+
+| 여행지 기록 · Place record | 일정과 기록 · Linked tasks |
+| --- | --- |
+| ![강릉 책방의 방문 시각, 기억할 점, 도보 이동 방법을 입력한 기록 편집창 · Editing a bookstore visit](docs/record-editor.png) | ![같은 책방 기록과 오전 10시 30분 방문 일정 · The linked bookstore visit at 10:30](docs/linked-day.png) |
+
+**날짜로 보고, 장소로 보기.** 달력에서 날짜를 눌러 기록과 읽기 전용 외부 일정을 확인하세요. 지도에서는 방문 순서를 바꿔 지점 사이의 직선거리를 비교할 수 있습니다.
+
+**Browse by date or place.** Pick a day to see records and read-only calendar events. Reorder map stops to compare straight-line distances, not driving distances.
+
+| 월간 달력 · Monthly calendar | 여행 동선 · Itinerary |
+| --- | --- |
+| ![선택한 날짜에 강릉 사진전과 독립서점 탐방이 표시된 달력 · Events and records on May 15](docs/calendar.png) | ![서울시청, 서울광장, 덕수궁을 잇는 지도와 방문 순서 · Three stops in Seoul](docs/route.png) |
+
+Map: [OpenFreeMap](https://openfreemap.org/) · [OpenMapTiles](https://openmaptiles.org/) · © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)
+
+## Charts and reports
+
+**표에서 그래프로.** 훈련과 회복에 쓴 시간을 요일별로 입력하면 두 선을 미리 볼 수 있습니다. 그래프의 점을 누르면 해당 값을 입력한 셀로 돌아갑니다.
+
+**Edit the data behind a chart.** Compare training and recovery time by weekday. Select a point in the preview to jump back to its source cell.
+
+![주간 운동 시간 표와 훈련·회복 두 계열의 꺾은선 그래프 · Weekly training and recovery chart with editable data](docs/chart-editor.png)
+
+<details>
+<summary><strong>시간 계획과 분석 더 보기 · Find free time and review time by category</strong></summary>
+
+45분짜리 빈 시간을 찾거나, 날짜와 분류별로 계획한 시간을 비교하세요. 시간 통계에서는 일정이 겹치는 구간을 한 번만 센 합계도 확인할 수 있습니다.
+
+Find an open 45-minute slot or compare planned time by day and category. The report also shows the total with overlapping time counted only once.
+
+| 빈 시간 찾기 · Free slots | 분류별 시간 · Time by category |
+| --- | --- |
+| ![45분을 선택한 뒤 날짜별로 가능한 시각을 보여주는 목록 · Available 45-minute slots](docs/free-time.png) | ![학습, 음악, 운동의 계획 시간과 중복을 제외한 시간 합계 · Planned time by area and without overlap](docs/time-report.png) |
+
+</details>
+
+## 설치 폴더 · Plugin folders
+
+| 설치 이름 · Plugin | ZIP 안의 폴더 · Folder in the ZIP |
+| --- | --- |
+| Threadmark Timeline | `daily-planner-custom` |
+| Record Studio (기록실) | `record-studio` |
+
+[버전별 변경 내역](suite/release.ko.md) · [Changelog](suite/release.en.md) · [All releases](https://github.com/hynbn03/threadmark-obsidian/releases)
 
 ## 한국어
 
@@ -61,11 +124,14 @@ Both plugins follow Obsidian's language, with English as the fallback. Change **
 
 Rescheduling a note task edits the source Markdown. External calendars are read-only. Online maps, address searches, directions and remote calendar feeds contact their providers. Do not include private calendar URLs or coordinates in issue reports.
 
-## 화면 예시 · Screenshots
+<details>
+<summary>두 플러그인의 시작 가이드 · In-app guides</summary>
 
 | Record Studio | Threadmark Timeline |
 | --- | --- |
 | ![기록실 시작 가이드](docs/record-studio.png) | ![Timeline getting started](docs/timeline.png) |
+
+</details>
 
 ## 공개 소스 빌드 · Build the public release
 
