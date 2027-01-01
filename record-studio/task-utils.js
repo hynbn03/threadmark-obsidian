@@ -122,6 +122,46 @@ function parseTaskStats(body) {
   return { done, total };
 }
 
+function extractOpenTasks(body, max = 12) {
+  if (typeof body !== 'string' || !body || max <= 0) return [];
+  const { content } = splitFrontmatter(body);
+  const lines = content.split(/\r?\n/);
+  let fence = null;
+  let inSummary = false;
+  let seen = 0;
+  const open = [];
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!fence) {
+      if (trimmed === SUMMARY_START) {
+        inSummary = true;
+        continue;
+      }
+      if (inSummary) {
+        if (trimmed === SUMMARY_END) inSummary = false;
+        continue;
+      }
+    }
+    const nextFence = updateFenceState(line, fence);
+    if (nextFence !== fence) {
+      fence = nextFence;
+      continue;
+    }
+    if (fence) continue;
+
+    const match = TASK_NON_EMPTY_RE.exec(line);
+    if (!match) continue;
+    const idx = seen++;
+    if (match[1] === ' ') {
+      open.push({ index: idx, text: match[2].trim() });
+      if (open.length >= max) break;
+    }
+  }
+
+  return open;
+}
+
 function toggleTaskAtIndex(rawMarkdown, taskIndex, includeEmpty = false) {
   if (typeof rawMarkdown !== 'string' || !Number.isInteger(taskIndex) || taskIndex < 0) {
     return null;
@@ -292,6 +332,7 @@ function appendTaskToBody(body, taskText) {
 module.exports = {
   filterDisplayTags,
   parseTaskStats,
+  extractOpenTasks,
   toggleTaskAtIndex,
   appendTaskToBody
 };

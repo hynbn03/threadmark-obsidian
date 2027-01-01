@@ -1,13 +1,14 @@
 const { Plugin, Notice, Menu, setIcon } = require("obsidian");
 const { motionModes } = require("./ui");
-const { RecordStore, enqueue, whenIdle, validPath } = require("./store");
+const { RecordStore, enqueue, whenIdle, validPath, FOLDER } = require("./store");
 const { preferences,recoverPreferences,settingsPatch,afterSave } = require("./preferences");
 const {Recovery}=require("./recovery");
 
 const { inherit } = require("./context");
 const { isDate } = require("./facets");
 const { templates, extensions } = require("./templates");
-const { VIEW, EXPLORE, capture, presetFields, initialFilter, catalogOrder } = require("./model");
+const { VIEW, EXPLORE, capture, presetFields, initialFilter, catalogOrder, localDay } = require("./model");
+const { appendTaskToBody } = require("./task-utils");
 const { registerPlanner } = require("./planner");
 const { enhance } = require("./specialties");
 const {observe,attach,linkFor,inspect}=require("./links");
@@ -81,6 +82,7 @@ module.exports = class Studio extends Plugin {
     this.addRibbonIcon("library","기록실 열기",()=>this.open());
     const command = (id,name,callback) => this.addCommand({id,name,callback});
     command("open","기록실 열기",()=>this.open());
+    command("open-today-daily","오늘 일지 열기",()=>this.openTodayDailyNote());
     require("./block-view").register(this);
     command("lab","분야 작업대 열기",async()=>{
       await this.reload();
@@ -576,6 +578,80 @@ module.exports = class Studio extends Plugin {
     if(typeId) view.change({...initialFilter(),type:typeId});
     else if(scope) view.change({...initialFilter(),scope,sort:"review"});
     return view;
+  }
+  async openTodayDailyNote(initialTask = "", opts = {}) {
+    const today = localDay();
+    const taskText = String(initialTask ?? "").trim();
+    const shouldOpen = opts.open !== false;
+    const isTodayDaily = r => r && r.type === "daily-log" && (r.fields?.day === today || (r.title || "").trim() === today);
+    let target = (this.rows || []).find(isTodayDaily) || null;
+    if (target) {
+      const file = this.app.vault.getAbstractFileByPath(target.path);
+      if (file?.extension === "md") {
+        if (taskText) {
+          this.ensureWritable();
+          await this.app.vault.process(file, raw => appendTaskToBody(raw, taskText));
+          const refreshed = await this.store.read(file, false);
+          if (refreshed) {
+            this.setRow(refreshed);
+            target = refreshed;
+          }
+          this.redraw();
+          this.docSheet?.refreshPath(file.path);
+        }
+        if (shouldOpen) await this.openNote(file.path);
+        return target;
+      }
+    }
+    this.ensureWritable();
+    const recentDaily = (this.rows || [])
+      .filter(r => r && r.type === "daily-log" && r.path?.includes("/"))
+      .sort((a, b) => (b.updated || "").localeCompare(a.updated || ""));
+    let dir = "";
+    for (const r of recentDaily) {
+      const parent = r.path.slice(0, r.path.lastIndexOf("/"));
+      const folder = this.app.vault.getAbstractFileByPath(parent);
+      if (parent && Array.isArray(folder?.children)) {
+        dir = parent;
+        break;
+      }
+    }
+    if (!dir) dir = FOLDER;
+    const type = this.kind("daily-log");
+    const fields = { ...presetFields(type), day: today };
+    const initialBody = taskText ? appendTaskToBody("", taskText) : "";
+    let saved = null;
+    if (dir && dir !== FOLDER) {
+      const candidatePath = `${dir}/${today}.md`;
+      const existingFile = this.app.vault.getAbstractFileByPath(candidatePath);
+      if (existingFile?.extension === "md") {
+        if (taskText) {
+          await this.app.vault.process(existingFile, raw => appendTaskToBody(raw, taskText));
+        }
+        saved = await this.store.read(existingFile, false);
+        if (!saved) {
+          saved = await this.store.adopt(existingFile, { type: "daily-log", title: today, fields }, () => this.ensureWritable());
+        }
+      } else {
+        const file = await this.app.vault.create(candidatePath, initialBody);
+        saved = await this.store.adopt(file, { type: "daily-log", title: today, fields }, () => this.ensureWritable());
+      }
+      if (saved) {
+        this.setRow(saved);
+        this.redraw();
+        this.docSheet?.refreshPath(saved.path);
+      }
+    } else {
+      saved = await this.write({
+        ...this.capture("", "daily-log"),
+        title: today,
+        fields,
+        body: initialBody
+      });
+      if (saved) this.docSheet?.refreshPath(saved.path);
+    }
+    if (saved && shouldOpen) await this.openNote(saved.path);
+    return saved;
   }
   typeCounts() {
     const counts = new Map();

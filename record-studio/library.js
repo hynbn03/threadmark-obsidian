@@ -15,6 +15,7 @@ const { sourceBody } = require("./links");
 const { stripSummary } = require("./doc-sync");
 const { PreviewPanel, QuickPreviewModal } = require("./preview");
 const { filterDisplayTags, parseTaskStats } = require("./task-utils");
+const { renderHome } = require("./home");
 const {VIEW}=require("./model");
 const {FOLDER}=require("./store");
 const mainButtons=".rs-open, tbody td:first-child button";
@@ -164,10 +165,35 @@ class Library extends ItemView {
     this.previewOpen = false;
     this.previewPath = "";
     this.previewTimer = null;
+    this.browseAll = false;
   }
   getViewType() { return VIEW; }
   getDisplayText() { return "기록실"; }
   getIcon() { return "library"; }
+  isHomeMode() {
+    const f = this.filter;
+    return !this.browseAll
+      && !f.type
+      && !(f.query || "").trim()
+      && f.scope === "all"
+      && !f.collection
+      && !f.source
+      && !f.audit
+      && !f.property
+      && !f.value
+      && !f.when
+      && !f.where
+      && !f.topic
+      && !f.chronological
+      && !(this.rules?.length);
+  }
+  goHome() {
+    this.browseAll = false;
+    this.expanded = false;
+    this.browse.axis = "";
+    this.closePreview();
+    this.change(initialFilter());
+  }
   async onOpen() {
     const {contentEl:root,p} = this;
     this.last=this.shortcuts=this.cache=this.catalog=this.nodes=this.rowStyle=this.memo=null;
@@ -177,97 +203,18 @@ class Library extends ItemView {
     p.views.add(this);
     const hub = root.createDiv("rs-hub");
     this.hub = hub;
-    const header = strip(hub,"rs-header");
-    const headerTitle = strip(header, "rs-header-title");
+
+    // Single 44px topbar: title | inline search | 오늘 일지 | + 새 기록 | ···
+    const header = strip(hub,"rs-header rs-topbar");
+    const headerTitle = header.createEl("button", {
+      cls: "rs-topbar-brand",
+      attr: { type: "button", title: "기록실 홈으로", "aria-label": "기록실 홈으로" }
+    });
     headerTitle.createEl("h2",{text:"기록실"});
+    headerTitle.onclick = () => this.goHome();
     this.headerCount = headerTitle.createSpan({ cls: "rs-header-count", attr: { role: "status" } });
-    const openResume = () => p.drafts.length>1 ? p.recoveryDialog() : p.resume();
-    const openPlanner = () => {
-      const date=dayOf(p,this.filter);
-      if(active(p)) desk(p,date);
-      else agenda(p,date);
-    };
-    // Keep detached refs so external callers reading planner/resume remain safe.
-    const doc = root.ownerDocument || document;
-    this.resume = doc.createElement("button");
-    this.resume.type = "button";
-    this.resume.onclick = openResume;
-    this.planner = doc.createElement("button");
-    this.planner.type = "button";
-    this.planner.dataset.connected = String(!!active(p));
-    this.planner.onclick = openPlanner;
-    const tools=action(header,"panel-top-open","바로가기와 보기 조건",()=>{
-      tools.ariaExpanded=String(hub.classList.toggle("rs-show-tools"));
-    });
-    tools.addClass("rs-toggle-tools");
-    tools.ariaExpanded="false";
-    action(header,"folder-search","연결 탐색기",()=>p.openExplorer());
-    action(header,"sliders-horizontal","양식 관리",()=>new Manager(p).open(),"양식 관리").addClass("rs-manage");
-    this.toolsBtn=action(header,"blocks","도구",e=>this.toolsMenu(e.currentTarget),"도구");
-    this.toolsBtn.addClass("rs-tools-btn");
-    this.toolsBtn.setAttribute("aria-haspopup","menu");
-    this.newRecord=action(header,"plus","양식을 골라 기록",()=>{
-      if(this.create)p.edit(quickRow("",this.filter,p,this.create));
-      else p.pick(this.filter.collection,this.filter);
-    },"새 기록");
-    this.newRecord.addClass("mod-cta");
-    const captureWrap = hub.createDiv("rs-capture-wrap");
-    this.captureWrap = captureWrap;
-    const captureLine = strip(captureWrap,"rs-capture");
-    setIcon(captureLine.createSpan(),"pen-line");
-    this.quick = captureLine.createEl("input",{attr:{type:"text",placeholder:"한 줄 메모 또는 링크", "aria-label":"한 줄 기록"}});
-    this.quickId=id();
-    this.captureInteracted = false;
-    const syncCaptureActive = () => {
-      if (!this.captureWrap || !this.quick) return;
-      const focused = this.captureWrap.contains(this.captureWrap.ownerDocument?.activeElement);
-      this.captureWrap.classList.toggle("rs-capture-active", (this.captureInteracted && focused) || !!this.quick.value.trim());
-    };
-    this.syncCaptureActive = syncCaptureActive;
-    const armCapture = () => {
-      this.captureInteracted = true;
-      clearTimeout(this.captureBlurTimer);
-      this.captureBlurTimer = null;
-      syncCaptureActive();
-    };
-    captureWrap.addEventListener("pointerdown", armCapture);
-    captureWrap.addEventListener("keydown", armCapture);
-    captureWrap.addEventListener("focusin", () => {
-      if (!this.captureInteracted) return;
-      clearTimeout(this.captureBlurTimer);
-      this.captureBlurTimer = null;
-      captureWrap.classList.add("rs-capture-active");
-    });
-    captureWrap.addEventListener("focusout", () => {
-      clearTimeout(this.captureBlurTimer);
-      this.captureBlurTimer = setTimeout(() => {
-        this.captureBlurTimer = null;
-        if (this.captureWrap?.isConnected) syncCaptureActive();
-      }, 160);
-    });
-    this.quick.oninput=()=>{
-      this.captureInteracted = true;
-      syncCaptureActive();
-      if(!this.quick.value.trim()) this.clearQuick(false);
-      else this.quickTimer ||= setTimeout(()=>this.checkpoint(),300);
-    };
-    const expand=openContext=>{
-      const row=this.quickDraft(true) || quickRow("",this.filter,p,this.create);
-      p.edit(row,!!row.draftId,openContext);
-    };
-    action(captureLine,"calendar-plus","시간·장소 지정",()=>expand(true));
-    this.send = action(captureLine,"corner-down-left","바로 저장",()=>this.saveQuick());
-    this.quick.onkeydown = e => {
-      if (e.key !== "Enter" || e.isComposing || e.keyCode === 229 || e.repeat) return;
-      e.preventDefault();
-      if (e.ctrlKey || e.metaKey) expand(false);
-      else this.saveQuick();
-    };
-    this.recent = strip(captureWrap,"rs-recent");
-    this.bookmarks = strip(hub,"rs-recent rs-bookmarks");
-    this.shelf=new Shelf(this,strip(hub,"rs-tabs"),actions);
-    const bar = strip(hub,"rs-filter");
-    const searchBox = strip(bar,"rs-search");
+
+    const searchBox = strip(header,"rs-search rs-topbar-search");
     setIcon(searchBox.createSpan(),"search");
     this.query = searchBox.createEl("input",{attr:{type:"search",placeholder:"검색 · 초성 · #태그","aria-label":"기록 검색"}});
     this.query.oninput = () => {
@@ -283,20 +230,85 @@ class Library extends ItemView {
       this.change({query:""});
       this.query.focus();
     });
-    this.types = select(bar,"양식",[],"",type=>this.change({type,property:"",value:""}));
-    this.toggle = action(bar,"list-filter","필터와 정렬",()=>{this.expanded=!this.expanded;this.draw();},"필터");
-    action(bar,"bookmark","저장한 보기",e=>this.savedMenu(e.currentTarget));
-    this.mode = action(bar,"table-2","표 보기",()=>{this.table=!this.table;this.draw();revealList(this.results);});
-    this.previewBtn = action(bar,"panel-right","미리보기",()=>this.togglePreview(),"미리보기");
+
+    const todayBtn = action(header,"calendar-check","오늘 일지 열기",()=>void p.openTodayDailyNote(),"오늘 일지");
+    todayBtn.addClass("rs-topbar-today");
+    this.newRecord=action(header,"plus","양식을 골라 기록",()=>{
+      if(this.create)p.edit(quickRow("",this.filter,p,this.create));
+      else p.pick(this.filter.collection,this.filter);
+    },"새 기록");
+    this.newRecord.addClass("mod-cta","rs-topbar-new");
+    this.toolsBtn=action(header,"ellipsis","더 보기",e=>this.toolsMenu(e.currentTarget));
+    this.toolsBtn.addClass("rs-tools-btn");
+    this.toolsBtn.setAttribute("aria-haspopup","menu");
+
+    // Contextual subbar (shown ONLY outside Home mode)
+    const subbar = strip(hub,"rs-subbar");
+    this.subbar = subbar;
+    subbar.hidden = true;
+    const subLeft = strip(subbar,"rs-subbar-left");
+    this.backHomeBtn = action(subLeft,"arrow-left","기록실 홈으로",()=>this.goHome(),"홈");
+    this.backHomeBtn.addClass("rs-subbar-back");
+    this.subTitleWrap = strip(subLeft,"rs-subbar-title");
+    this.subIcon = this.subTitleWrap.createSpan({cls:"rs-subbar-icon",attr:{"aria-hidden":"true"}});
+    this.subTitle = this.subTitleWrap.createEl("h3",{text:""});
+    this.subCount = this.subTitleWrap.createSpan({cls:"rs-subbar-count"});
+    this.statusPills = strip(subbar,"rs-status-pills");
+    const subRight = strip(subbar,"rs-subbar-right");
+    this.toggle = action(subRight,"list-filter","필터와 정렬",()=>{this.expanded=!this.expanded;this.draw();},"필터");
+    this.mode = action(subRight,"table-2","표 보기",()=>{this.table=!this.table;this.draw();revealList(this.results);},"표");
+    this.previewBtn = action(subRight,"panel-right","미리보기",()=>this.togglePreview(),"미리보기");
     this.previewBtn.ariaPressed = "false";
-    this.usedForms = strip(hub, "rs-used-forms");
+    this.subAdd = action(subRight,"plus","이 양식으로 새 기록",()=>{
+      if(this.filter.type) p.edit(quickRow("",this.filter,p,this.filter.type));
+      else p.pick(this.filter.collection,this.filter);
+    });
+    this.subAdd.addClass("rs-subbar-add");
+
     this.extra = strip(hub,"rs-extra");
-    this.browse=new Browse(this,hub);
-    if (this.browse.bar) this.extra.prepend(this.browse.bar);
+    this.extra.hidden = true;
+    this.types = select(this.extra,"양식",[],"",type=>this.change({type,property:"",value:""}));
     this.collection = select(this.extra,"태그 모음",[],"",collection=>this.change({collection}));
     this.property = select(this.extra,"항목 조건",[],"",property=>this.change({property,value:""}));
     this.value = select(this.extra,"항목 값",[],"",value=>this.change({value}));
     this.order = select(this.extra,"정렬",Object.entries(sorts),"updated",sort=>this.change({sort}));
+    action(this.extra,"bookmark","저장한 보기",e=>this.savedMenu(e.currentTarget),"저장한 보기");
+
+    // Keep compatibility elements safely instantiated & hidden so external callers never throw.
+    const doc = root.ownerDocument || document;
+    const openResume = () => p.drafts.length>1 ? p.recoveryDialog() : p.resume();
+    const openPlanner = () => {
+      const date=dayOf(p,this.filter);
+      if(active(p)) desk(p,date);
+      else agenda(p,date);
+    };
+    this.resume = doc.createElement("button");
+    this.resume.type = "button";
+    this.resume.onclick = openResume;
+    this.planner = doc.createElement("button");
+    this.planner.type = "button";
+    this.planner.dataset.connected = String(!!active(p));
+    this.planner.onclick = openPlanner;
+    const hiddenChrome = hub.createDiv("rs-hidden-chrome");
+    hiddenChrome.hidden = true;
+    const captureWrap = hiddenChrome.createDiv("rs-capture-wrap");
+    this.captureWrap = captureWrap;
+    const captureLine = strip(captureWrap,"rs-capture");
+    this.quick = captureLine.createEl("input",{attr:{type:"text",placeholder:"한 줄 메모 또는 링크","aria-label":"한 줄 기록"}});
+    this.quickId=id();
+    this.send = action(captureLine,"corner-down-left","바로 저장",()=>this.saveQuick());
+    this.recent = strip(captureWrap,"rs-recent");
+    this.bookmarks = strip(hiddenChrome,"rs-recent rs-bookmarks");
+    const shelfHost = strip(hiddenChrome,"rs-tabs");
+    this.shelf=new Shelf(this,shelfHost,actions);
+    this.usedForms = strip(hiddenChrome,"rs-used-forms");
+    this.browse=new Browse(this,hiddenChrome);
+    if (this.browse.bar) this.extra.prepend(this.browse.bar);
+    this.browse.chips?.remove();
+    this.browse.panel?.remove();
+    if (this.browse.chips) hub.insertBefore(this.browse.chips, this.extra.nextSibling);
+    if (this.browse.panel) hub.insertBefore(this.browse.panel, this.browse.chips.nextSibling);
+
     this.warning=action(hub,"file-warning","형식을 확인할 기록 보기",e=>this.warningMenu(e.currentTarget));
     this.warning.addClass("rs-warning");
     this.warningText=this.warning.createSpan();
@@ -514,11 +526,13 @@ class Library extends ItemView {
   toolsMenu(anchor) {
     const {p,filter}=this;
     const rows=this.lastRows||[];
-    const {menu,add,show}=actions(anchor);
+    const {menu,show}=actions(anchor);
     const addOpt=(icon,label,run,disabled=false)=>menu.addItem(i=>{
       i.setIcon(icon).setTitle(label).onClick(run);
       if(disabled) i.setDisabled(true);
     });
+    addOpt("sliders-horizontal","양식 관리",()=>new Manager(p).open());
+    addOpt("folder-search","연결 탐색기",()=>p.openExplorer());
     addOpt("calendar-clock","일정과 기록(달력)",()=>{
       const date=dayOf(p,filter);
       if(active(p)) desk(p,date);
@@ -575,6 +589,84 @@ class Library extends ItemView {
     this.draw();
     if(switched) revealList(this.results);
   }
+  renderSubbar(rows, date) {
+    const { p, filter } = this;
+    const type = filter.type ? p.kind(filter.type) : null;
+    if (this.subIcon) {
+      this.subIcon.empty();
+      if (type) {
+        this.subIcon.hidden = false;
+        this.subIcon.style.setProperty("--ink", type.color || "#36ac97");
+        setIcon(this.subIcon, type.icon || "file-text");
+      } else {
+        this.subIcon.hidden = true;
+      }
+    }
+    const label = type
+      ? type.name
+      : (filter.query || "").trim()
+        ? `"${filter.query.trim()}"`
+        : filter.audit
+          ? "출처 점검"
+          : filter.scope === "review"
+            ? "복습 예정"
+            : filter.scope === "star"
+              ? "즐겨찾기"
+              : filter.scope === "today"
+                ? "오늘"
+                : filter.collection
+                  ? `#${filter.collection}`
+                  : "전체 기록";
+    if (this.subTitle) this.subTitle.textContent = label;
+    if (this.subCount) this.subCount.textContent = p.ready ? String(rows.length) : "…";
+    if (this.subAdd) {
+      this.subAdd.hidden = !type;
+      if (type) {
+        this.subAdd.ariaLabel = this.subAdd.title = `${type.name} 새 기록`;
+      }
+    }
+    if (!this.statusPills) return;
+    this.statusPills.empty();
+    if (!type) {
+      this.statusPills.hidden = true;
+      return;
+    }
+    const statusField = type.fields?.find(f => !f.hidden && f.type === "select" && Array.isArray(f.options) && f.options.length > 0 && f.options.length <= 6);
+    if (!statusField) {
+      this.statusPills.hidden = true;
+      return;
+    }
+    const baseFilter = { ...filter, property: "", value: "" };
+    const allOfType = search(p.rows, baseFilter, p.byId, date);
+    const optionCounts = new Map();
+    for (const r of allOfType) {
+      const v = r.fields?.[statusField.key];
+      if (v) optionCounts.set(v, (optionCounts.get(v) || 0) + 1);
+    }
+    this.statusPills.hidden = false;
+    const allActive = !filter.value || filter.property !== statusField.key;
+    const allPill = this.statusPills.createEl("button", {
+      cls: "rs-status-pill",
+      attr: { type: "button", "aria-pressed": String(allActive) }
+    });
+    allPill.createSpan({ text: "전체" });
+    allPill.createSpan({ cls: "rs-status-pill-count", text: String(allOfType.length) });
+    allPill.onclick = () => this.change({ property: "", value: "" });
+    for (const opt of statusField.options) {
+      const activePill = filter.property === statusField.key && filter.value === opt;
+      const n = optionCounts.get(opt) || 0;
+      const pill = this.statusPills.createEl("button", {
+        cls: "rs-status-pill",
+        attr: { type: "button", "aria-pressed": String(activePill) }
+      });
+      pill.createSpan({ text: opt });
+      pill.createSpan({ cls: "rs-status-pill-count", text: String(n) });
+      pill.onclick = () => {
+        if (activePill) this.change({ property: "", value: "" });
+        else this.change({ property: statusField.key, value: opt });
+      };
+    }
+  }
   filters() {
     const {p,filter} = this;
     this.extra.hidden=!this.expanded;
@@ -604,16 +696,17 @@ class Library extends ItemView {
     this.shelf.sync();
     const {p,filter,results} = this;
     const date=localDay(), key=JSON.stringify([filter,this.rules]);
+    const home = this.isHomeMode();
     if (this.advanced!==p.prefs.advanced) this.expanded=this.advanced=p.prefs.advanced;
-    const state=[p.rows,p.store.warnings.size,p.prefs,p.ready,p.failed,p.draft,active(p),this.limit,this.table,this.expanded,this.browse.axis,date,key,this.shelf.active?.id];
+    const state=[p.rows,p.store.warnings.size,p.prefs,p.ready,p.failed,p.draft,p.drafts?.length||0,active(p),this.limit,this.table,this.expanded,this.browse.axis,date,key,this.shelf.active?.id,home];
     const reset=this.resetScroll && this.scrolled;
     this.resetScroll=false;
     if(this.last?.every((v,i)=>v===state[i])) {
       if(reset) results.scrollTop=0;
       return;
     }
-    // Card lists update in place; leave scroll anchoring to the browser.
-    const offset=this.table && this.scrolled && !reset ? results.scrollTop : 0;
+    this.hub?.classList.toggle("rs-is-home", home);
+    if (this.subbar) this.subbar.hidden = home;
     this.warning.hidden=!p.store.warnings.size;
     this.warningText.textContent="목록 제외 "+p.store.warnings.size+"건 · 원문 확인";
     if (this.resume) {
@@ -621,6 +714,34 @@ class Library extends ItemView {
       this.resume.ariaLabel = this.resume.title = (p.drafts.length>1?"복구함":"초안 이어 쓰기")+" · "+p.drafts.length+"개";
     }
     if (this.planner) this.planner.dataset.connected=String(!!active(p));
+    this.clearQuery.hidden=!filter.query;
+    if (this.query.value !== filter.query) this.query.value = filter.query;
+    const create=this.shelf.active?.create;
+    this.create=p.byId.has(create)?create:"";
+    this.newRecord.ariaLabel=this.newRecord.title=this.create?p.kind(this.create).name+" 작성":"양식을 골라 기록";
+    if (this.headerCount) this.headerCount.textContent = "";
+
+    if (home) {
+      if (this.previewOpen) this.closePreview();
+      this.extra.hidden = true;
+      if (this.browse.chips) this.browse.chips.hidden = true;
+      if (this.browse.panel) this.browse.panel.hidden = true;
+      this.info.empty();
+      const showHomeInfo = Boolean(p.settingsBlocked || p.failed);
+      this.info.toggleClass("rs-info-quiet", !showHomeInfo);
+      if (showHomeInfo) {
+        if (p.settingsBlocked) this.info.createSpan({ cls: "rs-issue", text: "설정 복구 필요 · 읽기 전용" });
+        if (p.failed) action(this.info, "refresh-cw", "기록 다시 읽기", () => p.reload(), "다시 읽기");
+      }
+      this.lastRows = p.rows;
+      this.rowStyle = null;
+      renderHome(this, results, p);
+      this.last = state;
+      return;
+    }
+
+    // Card lists update in place; leave scroll anchoring to the browser.
+    const offset=this.table && this.scrolled && !reset ? results.scrollTop : 0;
     const typeCounts = p.typeCounts?.() || new Map();
     const usedTypes = p.types
       .filter(t => (typeCounts.get(t.id) || 0) > 0)
@@ -639,61 +760,13 @@ class Library extends ItemView {
         const sel = p.kind(filter.type);
         this.types.createEl("option", { text: `${sel.name} (0)`, value: sel.id });
       }
-      if (this.usedForms) {
-        this.usedForms.empty();
-        this.usedForms.hidden = !usedTypes.length;
-        if (usedTypes.length) {
-          const allBtn = this.usedForms.createEl("button", {
-            cls: "rs-used-pill",
-            attr: { type: "button", "aria-pressed": String(!filter.type) }
-          });
-          allBtn.createSpan({ text: "전체" });
-          allBtn.createSpan({ cls: "rs-used-count", text: String(p.rows.length) });
-          allBtn.onclick = () => this.change({ type: "", property: "", value: "" });
-          for (const t of usedTypes) {
-            const n = typeCounts.get(t.id) || 0;
-            const pill = this.usedForms.createEl("button", {
-              cls: "rs-used-pill",
-              attr: { type: "button", "aria-pressed": String(filter.type === t.id), title: `${t.name} · ${n}개` }
-            });
-            pill.style.setProperty("--ink", t.color || "#36ac97");
-            const ic = pill.createSpan({ cls: "rs-used-icon", attr: { "aria-hidden": "true" } });
-            setIcon(ic, t.icon || "file-text");
-            pill.createSpan({ text: t.name });
-            pill.createSpan({ cls: "rs-used-count", text: String(n) });
-            pill.onclick = () => this.change({ type: filter.type === t.id ? "" : t.id, property: "", value: "" });
-          }
-        }
-      }
     }
     this.types.value = filter.type;
-    this.types.hidden = usedTypes.length > 0 && usedTypes.length <= 6;
+    this.types.hidden = false;
     this.browse.bar.ariaLabel = "분류 탐색";
     this.order.value = filter.sort;
     this.order.hidden=filter.chronological;
-    this.clearQuery.hidden=!filter.query;
-    if (this.query.value !== filter.query) this.query.value = filter.query;
     this.filters();
-    const create=this.shelf.active?.create;
-    this.create=p.byId.has(create)?create:"";
-    this.newRecord.ariaLabel=this.newRecord.title=this.create?p.kind(this.create).name+" 작성":"양식을 골라 기록";
-    const quickType=this.create||filter.type;
-    this.quick.placeholder = [filter.where,filter.when?.length===10 && filter.when,filter.topic && "#"+filter.topic,filter.collection && "#"+filter.collection,quickType ? p.kind(quickType).name+" 한 줄 기록" : "한 줄 메모 또는 링크"].filter(Boolean).join(" · ");
-    if (this.shortcuts !== p.prefs) {
-      this.shortcuts=p.prefs;
-      this.recent.empty();
-      this.bookmarks.hidden = !p.prefs.saved.length;
-      this.bookmarks.empty();
-      for (const v of p.prefs.saved) {
-        action(this.bookmarks,"bookmark",v.name,()=>this.openSaved(v),v.name);
-      }
-      const ids = new Set([...p.prefs.pins,...p.prefs.recent,"daily-log","memo","bookmark"]);
-      for (const id of [...ids].slice(0,Math.max(p.prefs.pins.length, p.prefs.advanced ? 6 : 3))) {
-        const t = p.kind(id);
-        const btn = action(this.recent,t.icon,t.name+" 작성",()=>p.edit(inherit(p.capture("",id,this.filter.collection),this.filter)),t.name);
-        btn.style.setProperty("--ink",t.color);
-      }
-    }
     if(this.highlighted!==this.shelf.active) {
       this.highlighted=this.shelf.active;
       this.shelf.highlight();
@@ -707,15 +780,14 @@ class Library extends ItemView {
     }
     const rows=this.browse.draw(cached(this.memo.queries,key,()=>refine(search(p.rows,filter,p.byId,date),this.rules,p.byId.get(filter.type))));
     this.lastRows=rows;
+    this.renderSubbar(rows, date);
     this.info.empty();
     const countLabel = p.failed ? "갱신 실패" : p.ready ? (rows.length === 1 ? "1개" : rows.length + "개") : "불러오는 중";
-    if (this.headerCount) this.headerCount.textContent = p.ready ? (rows.length === p.rows.length ? `${p.rows.length}` : `${rows.length}/${p.rows.length}`) : "…";
     const context = [filter.audit && "출처 점검",filter.source,filter.collection && "#"+filter.collection,filter.value,...this.rules.map(r=>(r.exclude?"제외 ":"")+r.value)].filter(Boolean).join(" · ");
-    const hasFilter = Boolean(filter.type || filter.query || filter.scope!=="all" || context || caption(filter) || filter.chronological);
     const hasCompare = rows.some(r=>r.fields?.$steps);
     const hasReview = Boolean(rows.length && filter.scope==="review");
     const hasIssues = Boolean(!filter.audit && this.memo.issues);
-    const showInfo = Boolean(p.settingsBlocked || p.failed || hasIssues || context || hasReview || hasCompare || hasFilter);
+    const showInfo = Boolean(p.settingsBlocked || p.failed || hasIssues || context || hasReview || hasCompare || filter.chronological);
     this.info.toggleClass("rs-info-quiet", !showInfo);
     if (showInfo) {
       if(p.settingsBlocked) this.info.createSpan({cls:"rs-issue",text:"설정 복구 필요 · 읽기 전용"});
@@ -729,8 +801,8 @@ class Library extends ItemView {
       if (hasCompare) action(this.info,"chart-no-axes-combined","검색 결과로 세부 비교",()=>{
         p.openInsights({mode:"compare",period:"all",type:filter.type||undefined,scope:rows.map(r=>r.path)});
       },"세부 비교").addClass("rs-compare-open");
-      if (hasFilter)
-        action(this.info,"x","조건 지우기",()=>this.change(initialFilter()),"초기화");
+      if (context || filter.chronological)
+        action(this.info,"x","조건 지우기",()=>this.goHome(),"초기화");
     }
     this.mode.ariaPressed = String(!!this.table);
     const focused=results.ownerDocument.activeElement;
