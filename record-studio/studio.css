@@ -259,6 +259,43 @@ button.rs-more { margin: 10px auto; }
 .rs-dialog textarea.rs-body { max-height: 45vh; }
 .rs-dialog .rs-top-open { margin-left: auto; }
 .rs-dialog .rs-primary-fields { border-top: 0; margin: 0 0 10px; padding: 10px 0 12px; border-bottom: 1px solid var(--rs-rule); }
+.rs-edit-card {
+  border: 1px solid var(--rs-rule);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--ink, var(--interactive-accent)) 5%, var(--background-secondary));
+  padding: 10px 14px 12px;
+  margin: 4px 0 12px;
+}
+.rs-edit-card .rs-primary-fields { border: 0; margin: 0; padding: 0; }
+.rs-edit-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--ink) 28%, transparent);
+  background: color-mix(in srgb, var(--ink) 12%, transparent);
+  padding: 3px 10px;
+  height: 28px;
+  font-size: 12.5px;
+  font-weight: 620;
+  color: var(--text-normal);
+  cursor: pointer;
+  box-shadow: none;
+}
+.rs-edit-kind:hover {
+  background: color-mix(in srgb, var(--ink) 20%, transparent);
+}
+.rs-edit-folder {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 999px;
+  height: 26px;
+  font-size: 12px;
+  color: var(--rs-dim);
+  background: var(--rs-wash);
+  padding: 0 9px;
+}
 .rs-dialog .rs-tools-drawer { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--rs-rule); }
 .rs-dialog .rs-tools-body { padding-top: 6px; }
 .modal.rs-guide-modal { width: min(700px,94vw); }
@@ -303,6 +340,7 @@ button.rs-more { margin: 10px auto; }
 .rs-link-info small { color: var(--rs-dim); }
 .rs-foot { justify-content: flex-end; padding: 12px 0 2px; background: var(--background-primary); border-top: 1px solid var(--rs-rule); }
 .rs-foot .rs-action:first-child { margin-right: auto; }
+.rs-foot .rs-foot-reflect { margin-right: auto; font-size: 12px; }
 .rs-dialog .rs-line { flex-wrap: wrap; }
 .rs-dialog .rs-tools { gap: 2px; padding-block: 5px; }
 .rs-peers { max-height: 180px; overflow: auto; margin-bottom: 10px; }
@@ -707,6 +745,10 @@ small.rs-target,.rs-no-branch { color: var(--text-muted); font-size: 12px; }
   from { opacity: .75; transform: translateY(4px); }
   to { opacity: 1; transform: none; }
 }
+@keyframes rs-modal-in {
+  from { opacity: 0; transform: translateY(6px) scale(0.99); }
+  to { opacity: 1; transform: none; }
+}
 @keyframes rs-check {
   from { stroke-dashoffset: 32; }
   to { stroke-dashoffset: 0; }
@@ -727,8 +769,8 @@ small.rs-target,.rs-no-branch { color: var(--text-muted); font-size: 12px; }
   body[data-rs-motion=standard] {
     --rs-ease: cubic-bezier(.2,.8,.25,1);
   }
-  body[data-rs-motion=standard] .rs-dialog > .modal-content {
-    animation: rs-enter 140ms var(--rs-ease);
+  body[data-rs-motion="standard"] .modal.rs-dialog {
+    animation: rs-modal-in 150ms cubic-bezier(0.22, 1, 0.36, 1);
   }
   body[data-rs-motion=standard] :is(.rs-view,.rs-dialog) :is(.rs-extra:not([hidden]),.rs-zone:not([hidden]),.rs-tier[open] > .rs-grid) {
     animation: rs-enter 130ms var(--rs-ease);
@@ -746,6 +788,11 @@ small.rs-target,.rs-no-branch { color: var(--text-muted); font-size: 12px; }
     stroke-dasharray: 32;
     animation: rs-check 180ms ease-out;
   }
+}
+body[data-rs-motion="off"] :is(.rs-view, .rs-dialog, .modal.rs-dialog, .modal.rs-dialog > .modal-content),
+body[data-rs-motion="off"] :is(.rs-view, .rs-dialog) * {
+  animation: none !important;
+  transition: none !important;
 }
 .rs-hub button.rs-warning {
   color: var(--text-warning);

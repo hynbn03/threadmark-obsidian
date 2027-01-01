@@ -33,7 +33,16 @@ function validPath(path) {
   return parts.every(validSegment);
 }
 
-function storagePath(title, children, vault) {
+function normalizeTargetFolder(raw) {
+  if (typeof raw !== 'string') return FOLDER;
+  const trimmed = raw.trim().replace(/^\/+|\/+$/g, '');
+  if (!trimmed) return FOLDER;
+  const parts = trimmed.split('/');
+  if (!parts.every(validSegment)) return FOLDER;
+  return parts.join('/');
+}
+
+function storagePath(title, children, vault, dir = FOLDER) {
   const clean = title.normalize('NFC').replace(new RegExp(INVALID,'gu'),'-').replace(/^[.\s]+|[.\s]+$/g,'');
   const fold = path => path.normalize('NFC').toLowerCase();
   let occupied;
@@ -42,7 +51,7 @@ function storagePath(title, children, vault) {
     // Leave room for a reserved-name prefix. encodeInto stops at a complete code point.
     const {read} = encoder.encodeInto(clean,stemBytes.subarray(0,251-suffix.length));
     const stem = clean.slice(0,read).replace(/[.\s]+$/,'') || 'Record';
-    const path = FOLDER+'/'+(reserved(stem)?'_':'')+stem+suffix+'.md';
+    const path = (dir ? dir+'/' : '')+(reserved(stem)?'_':'')+stem+suffix+'.md';
     if (vault.getAbstractFileByPath(path)) continue;
     const key = fold(path);
     if (occupied ? !occupied.has(key) : !children.some(f=>fold(f.path)===key)) return path;
@@ -228,15 +237,26 @@ function markdownFile(vault,path) {
   return file?.path===path && !Array.isArray(file.children) ? file : null;
 }
 
-async function create(vault,data,check) {
-  let folder = vault.getAbstractFileByPath(FOLDER);
-  if (!folder) {
-    try { await vault.createFolder(FOLDER); }
-    catch (error) { if (!vault.getAbstractFileByPath(FOLDER)) throw error; }
-    folder = vault.getAbstractFileByPath(FOLDER);
+async function ensureFolder(vault, targetFolder) {
+  const parts = targetFolder.split('/');
+  let current = '';
+  let folder = null;
+  for (const part of parts) {
+    current = current ? current + '/' + part : part;
+    folder = vault.getAbstractFileByPath(current);
+    if (!folder) {
+      try { await vault.createFolder(current); }
+      catch (error) { if (!vault.getAbstractFileByPath(current)) throw error; }
+      folder = vault.getAbstractFileByPath(current);
+    }
+    if (!Array.isArray(folder?.children)) throw new Error('Record storage path is not a folder');
   }
-  if (!Array.isArray(folder?.children)) throw new Error('Record storage path is not a folder');
-  data.path = storagePath(data.title,folder.children,vault);
+  return folder;
+}
+
+async function create(vault,data,check,targetFolder=FOLDER) {
+  const folder = await ensureFolder(vault, targetFolder);
+  data.path = storagePath(data.title,folder.children,vault,targetFolder);
   data.raw = serialize(data);
   check();
   return vault.create(data.path,data.raw);
@@ -244,27 +264,59 @@ async function create(vault,data,check) {
 
 class RecordStore {
   #versions = new WeakMap();
-  constructor(vault) {
+  #warm = new Map();
+  constructor(vault, metadataCache = null) {
     this.vault = vault;
+    this.metadataCache = metadataCache;
     this.warnings = new Set();
   }
 
   // Cache only validated primitives, never trust a mutable editor's created date.
   #bind(file,row) {
     this.#versions.set(file,{raw:row.raw,created:row.created,[extraHeader]:row[extraHeader]});
+    if (file?.stat?.mtime > 0 && typeof file.stat.size === 'number') {
+      this.#warm.set(file,{mtime:file.stat.mtime,size:file.stat.size,updatedMs:Date.parse(row.updated),row});
+    }
     row[recordFile] = file;
     return row;
   }
 
   async list() {
     this.warnings.clear();
-    const files = typeof this.vault.getMarkdownFiles === 'function'
-      ? this.vault.getMarkdownFiles().filter(f => validPath(f.path))
+    const rawFiles = typeof this.vault.getMarkdownFiles === 'function'
+      ? this.vault.getMarkdownFiles()
       : collectMarkdown(this.vault.getAbstractFileByPath(FOLDER));
-    const rows = await this.batch([...files],true);
-    const times=new Map();
-    for(const row of rows)if(row)times.set(row,Date.parse(row.updated));
-    return [...times.keys()].sort((a,b)=>times.get(b)-times.get(a)||a.path.localeCompare(b.path));
+    const getCache = typeof this.metadataCache?.getFileCache === 'function' ? this.metadataCache.getFileCache.bind(this.metadataCache) : null;
+    const warmRows = [];
+    const coldFiles = [];
+    const times = new Map();
+    for (let i = 0; i < rawFiles.length; i++) {
+      const f = rawFiles[i];
+      if (getCache) {
+        const cache = getCache(f);
+        if (cache != null && (!cache.frontmatter || !Object.hasOwn(cache.frontmatter, 'record-studio'))) continue;
+      }
+      const w = this.#warm.get(f);
+      if (w && f?.stat?.mtime > 0 && typeof f.stat.size === 'number' &&
+          w.mtime === f.stat.mtime && w.size === f.stat.size &&
+          this.#versions.get(f)?.raw === w.row.raw &&
+          this.vault.getAbstractFileByPath(f.path) === f) {
+        warmRows.push(w.row);
+        times.set(w.row, w.updatedMs);
+        continue;
+      }
+      if (validPath(f.path)) coldFiles.push(f);
+    }
+    if (coldFiles.length) {
+      const loaded = await this.batch(coldFiles, true);
+      for (const row of loaded) {
+        if (row) {
+          warmRows.push(row);
+          times.set(row, Date.parse(row.updated));
+        }
+      }
+    }
+    return warmRows.sort((a,b)=>times.get(b)-times.get(a)||a.path.localeCompare(b.path));
   }
 
   async batch(files,cached=false,prior) {
@@ -282,21 +334,39 @@ class RecordStore {
     const vault=this.vault, target=markdownFile(vault,path);
     if (!target || (file!==path && target!==file)) {
       this.warnings.delete(path);
+      if (file && typeof file === 'object') this.#warm.delete(file);
+      if (target) this.#warm.delete(target);
       return null;
+    }
+    if (cached && target.stat?.mtime > 0 && typeof target.stat.size === 'number') {
+      const w = this.#warm.get(target);
+      if (w && w.mtime === target.stat.mtime && w.size === target.stat.size && this.#versions.get(target)?.raw === w.row.raw) {
+        this.warnings.delete(path);
+        return w.row;
+      }
     }
     let raw;
     try {
       raw=await (cached && vault.cachedRead ? vault.cachedRead(target) : vault.read(target));
     } catch (error) {
-      if (markdownFile(vault,path)!==target) return null;
+      if (markdownFile(vault,path)!==target) {
+        this.#warm.delete(target);
+        return null;
+      }
       throw error;
     }
-    if (markdownFile(vault,path)!==target) return null;
+    if (markdownFile(vault,path)!==target) {
+      this.#warm.delete(target);
+      return null;
+    }
     // Reuse a published row only after comparing live identity and bytes.
     const row=prior?.[recordFile]===target && prior.raw===raw ? prior : parse(raw,path);
     if (!row && OPEN.test(raw) && /^record-studio:/m.test(raw.split(/\r?\n---(?:\r?\n|$)/,1)[0])) this.warnings.add(path);
     else this.warnings.delete(path);
-    if (!row) this.#versions.delete(target);
+    if (!row) {
+      this.#versions.delete(target);
+      this.#warm.delete(target);
+    }
     return row && row!==prior ? this.#bind(target,row) : row;
   }
 
@@ -304,9 +374,10 @@ class RecordStore {
     const {path,raw} = record;
     const vault=this.vault, now=new Date().toISOString();
     if (path===undefined && raw===undefined) {
-      const {created=now} = record;
+      const {created=now, folder: rawFolder} = record;
+      const targetFolder = normalizeTargetFolder(rawFolder);
       const data=validate({...DEFAULTS,...record,created,updated:now});
-      const file=await enqueue(vault,()=>create(vault,data,check));
+      const file=await enqueue(vault,()=>create(vault,data,check,targetFolder));
       return this.#bind(file,data);
     }
 

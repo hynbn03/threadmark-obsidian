@@ -50,6 +50,18 @@ function cleanSnippet(text) {
     .replace(/\s+/g, " ")
     .trim();
 }
+const snippetCache = new WeakMap();
+function rowSnippet(row, previewKey) {
+  let entry = snippetCache.get(row);
+  if (!entry) {
+    entry = { prose: cleanSnippet(sourceBody(row).body), fields: Object.create(null) };
+    snippetCache.set(row, entry);
+  }
+  if (entry.prose) return entry.prose.slice(0, 180);
+  if (!previewKey) return "";
+  if (!(previewKey in entry.fields)) entry.fields[previewKey] = cleanSnippet(row.fields[previewKey]);
+  return entry.fields[previewKey].slice(0, 180);
+}
 function quickRow(value, filter, p, create) {
   const {type,collection}=filter;
   const url = /^https?:\/\/\S+$/i.test(value.trim());
@@ -72,6 +84,7 @@ class Library extends ItemView {
     this.filter = initialFilter();
     this.limit = 60;
     this.pendingQuick=0;
+    this.queryFrame = null;
   }
   getViewType() { return VIEW; }
   getDisplayText() { return "기록실"; }
@@ -135,8 +148,16 @@ class Library extends ItemView {
     const searchBox = strip(bar,"rs-search");
     setIcon(searchBox.createSpan(),"search");
     this.query = searchBox.createEl("input",{attr:{type:"search",placeholder:"검색 · 초성 · #태그","aria-label":"기록 검색"}});
-    this.query.oninput = () => this.change({query:this.query.value});
+    this.query.oninput = () => {
+      this.cancelQueryFrame();
+      const win = this.query.ownerDocument?.defaultView || window;
+      this.queryFrame = win.requestAnimationFrame(() => {
+        this.queryFrame = null;
+        if (this.query) this.change({query:this.query.value});
+      });
+    };
     this.clearQuery = action(searchBox,"x","검색어 지우기",()=>{
+      this.cancelQueryFrame();
       this.change({query:""});
       this.query.focus();
     });
@@ -202,7 +223,14 @@ class Library extends ItemView {
     }
     return row;
   }
+  cancelQueryFrame() {
+    if (!this.queryFrame) return;
+    const win = this.query?.ownerDocument?.defaultView || window;
+    win.cancelAnimationFrame(this.queryFrame);
+    this.queryFrame = null;
+  }
   async onClose() {
+    this.cancelQueryFrame();
     const row=this.checkpoint();
     if(row && !this.quick.disabled) this.p.drafts.push({...row,draftAt:Date.now()});
     this.shelf.observer.disconnect();
@@ -536,9 +564,11 @@ class Library extends ItemView {
     if (facts.length) copy.createSpan({cls:"rs-facts",text:facts.join("  ·  ")});
     const values=(extras(row.fields)||[]).filter(([,value])=>value);
     if(values.length) copy.createSpan({cls:"rs-snippet",text:values.map(([k,v])=>k+" "+v).join(" · ")});
-    const prose = cleanSnippet(sourceBody(row).body);
-    const preview = prose || type.fields.find(f=>!f.hidden && f!==status && row.fields[f.key]);
-    const snippet = (prose || (preview ? cleanSnippet(row.fields[preview.key]) : "")).slice(0,180);
+    let snippet = rowSnippet(row);
+    if (!snippet) {
+      const preview = type.fields.find(f=>!f.hidden && f!==status && row.fields[f.key]);
+      if (preview) snippet = rowSnippet(row, preview.key);
+    }
     if (snippet) copy.createSpan({cls:"rs-snippet",text:snippet});
     const words=new Set(row.title.split(/\s+/));
     const tags=row.tags.map(x=>"#"+x).filter(tag=>!words.has(tag));

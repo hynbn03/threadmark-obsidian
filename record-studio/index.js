@@ -31,8 +31,9 @@ module.exports = class Studio extends Plugin {
     this.managers = new Set();
     this.commandsByKind = new Map();
     this.commandsByTool = new Map();
-    this.store = new RecordStore(this.app.vault);
+    this.store = new RecordStore(this.app.vault, this.app.metadataCache);
     this.rows = [];
+    this.rowsByPath = new Map();
     this.changes = new Set();
     try {
       this.loadedData=await this.readSettings();
@@ -360,8 +361,7 @@ module.exports = class Studio extends Plugin {
     }
     try {
       const saved=await this.store.adopt(file,{type:type.id,title:stem,fields},()=>this.ensureWritable());
-      this.rows=this.rows.filter(r=>r.path!==saved.path);
-      this.rows.unshift(saved);
+      this.setRow(saved);
       this.redraw();
       this.docSheet?.refreshPath(saved.path);
     } catch {}
@@ -382,8 +382,7 @@ module.exports = class Studio extends Plugin {
         while (this.app.vault.getAbstractFileByPath(dir+"/"+name+".md")) name=baseTitle+" ("+(++n)+")";
         file=await this.app.vault.create(dir+"/"+name+".md","");
         const saved=await this.store.adopt(file,{type:type.id,title:name,fields},()=>this.ensureWritable());
-        this.rows=this.rows.filter(r=>r.path!==saved.path);
-        this.rows.unshift(saved);
+        this.setRow(saved);
         this.redraw();
         await this.openNote(saved.path);
         this.docSheet?.refreshPath(saved.path);
@@ -412,8 +411,7 @@ module.exports = class Studio extends Plugin {
         title:file.basename,
         fields:presetFields(type)
       },()=>this.ensureWritable());
-      this.rows=this.rows.filter(r=>r.path!==saved.path);
-      this.rows.unshift(saved);
+      this.setRow(saved);
       this.redraw();
       new Notice("양식을 적용했습니다. 노트 상단 양식 카드와 편집기에서 바로 작성하세요.");
       await this.openNote(saved.path);
@@ -468,6 +466,39 @@ module.exports = class Studio extends Plugin {
       if(!this.renderWarning) new Notice("화면 갱신 실패 · 해당 창을 다시 열어 주세요.");
       this.renderWarning=true;
     }
+  }
+  indexRows(rows) {
+    this.rows = rows;
+    const map = new Map();
+    for (const r of rows) map.set(r.path, r);
+    this.rowsByPath = map;
+  }
+  setRow(saved) {
+    if (!saved) return;
+    this.rows = this.rows.filter(r => r.path !== saved.path);
+    this.rows.unshift(saved);
+    if (!this.rowsByPath) this.indexRows(this.rows);
+    else this.rowsByPath.set(saved.path, saved);
+  }
+  async moveRecord(row, targetFolder) {
+    const file = this.app.vault.getAbstractFileByPath(row.path);
+    if (!file) throw new Error("해당 파일을 찾을 수 없습니다.");
+    const destDir = !targetFolder || targetFolder === "/" ? "" : targetFolder.trim().replace(/^\/+|\/+$/g, "");
+    const nextPath = destDir ? destDir + "/" + file.name : file.name;
+    if (nextPath === file.path) return row;
+    if (this.app.vault.getAbstractFileByPath(nextPath)) {
+      throw new Error("대상 폴더에 같은 이름의 파일이 있습니다.");
+    }
+    await this.app.fileManager.renameFile(file, nextPath);
+    const updated = { ...row, path: nextPath };
+    this.rowsByPath?.delete(row.path);
+    this.rows = this.rows.filter(r => r.path !== row.path && r.path !== nextPath);
+    this.rows.unshift(updated);
+    if (!this.rowsByPath) this.indexRows(this.rows);
+    else this.rowsByPath.set(nextPath, updated);
+    this.redraw();
+    this.docSheet?.refreshPath(nextPath);
+    return updated;
   }
   redraw() {
     for (const view of this.views) this.refreshView(view);
@@ -528,7 +559,7 @@ module.exports = class Studio extends Plugin {
     if(!this.ready || this.failed || rows!==this.rows || warnings!==this.store.warnings?.size) {
       this.failed=false;
       this.ready=true;
-      this.rows=rows;
+      this.indexRows(rows);
       this.redraw();
     }
   }
@@ -536,7 +567,7 @@ module.exports = class Studio extends Plugin {
     let saved;
     this.ensureWritable();
     try { saved = await this.store.save(row,()=>{this.ensureWritable();check?.();});
-      if(saved.source) saved=observe(this.app.vault,saved,check ? row : this.rows.find(r=>r.path===saved.path)); }
+      if(saved.source) saved=observe(this.app.vault,saved,check ? row : (this.rowsByPath?.get(saved.path) || this.rows.find(r=>r.path===saved.path))); }
     catch(e) {
       if (/Record changed|no longer exists/.test(e.message)) {
         this.changes.add(row.path);
@@ -547,8 +578,7 @@ module.exports = class Studio extends Plugin {
     }
     this.recovery?.remember(saved);
     if (this.loading) this.changes.add(saved.path);
-    this.rows=this.rows.filter(r=>r.path!==saved.path);
-    this.rows.unshift(saved);
+    this.setRow(saved);
     this.redraw();
     if (remember && (this.prefs.recent[0]!==saved.type || depth)) {
       try { await this.update(prefs=>afterSave(prefs,saved.type,depth)); }

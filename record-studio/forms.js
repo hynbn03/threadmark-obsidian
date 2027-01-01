@@ -15,6 +15,12 @@ const {modes,sectionNames,layout,preference,expanded,carryValues,carryFields}=re
 function fieldValue(el) {
   return el.parentElement.classList.contains("rs-clock") ? readClock(el.value) : controlText(el);
 }
+function normalizeFolder(folder) {
+  if (!folder || folder === "/") return "";
+  const cleaned = String(folder).replace(/^\/+|\/+$/g, "");
+  if (!cleaned || cleaned.split("/").some(part => !part || part.startsWith("."))) return "";
+  return cleaned;
+}
 
 class Picker extends SuggestModal {
   constructor(plugin, choose) {
@@ -102,6 +108,11 @@ class Edit extends Modal {
     this.values=row.drafts;
     this.initialType=row.initialType || row.type;
     this.defaults=row.defaults || {};
+    this.targetFolder = normalizeFolder(
+      row.path
+        ? (row.path.includes("/") ? row.path.slice(0, row.path.lastIndexOf("/")) : "/")
+        : (row.folder || plugin.app.workspace.getActiveFile()?.parent?.path || "")
+    );
     this.back = returnTo;
   }
   onOpen() {
@@ -113,9 +124,9 @@ class Edit extends Modal {
     this.setTitle(row.path ? "기록 편집" : "새 기록");
     this.conflict=root.createDiv({cls:"rs-conflict",attr:{role:"status"}});
     this.conflict.hidden=true;
-    const top = root.createDiv({ cls:"rs-line" });
-    badge(top,type);
-    if (!row.path || row.type === "memo" || this.values) action(top, "chevrons-up-down", "양식 변경", () => {
+    const top = root.createDiv({ cls:"rs-line rs-edit-top" });
+    const switchable = !row.path || row.type === "memo" || Boolean(this.values);
+    const openPicker = () => {
       new Picker(p, target => {
         if (target.id === row.type) return;
         if(!this.sheet.validate())return;
@@ -131,7 +142,21 @@ class Edit extends Modal {
         this.onOpen();
         this.dirty = true;
       }).open();
-    });
+    };
+    if (switchable) {
+      const kindBtn = top.createEl("button", {
+        cls: "rs-edit-kind",
+        attr: { type: "button", "aria-label": "양식 변경", title: "양식 변경" }
+      });
+      kindBtn.style.setProperty("--ink", type.color || "#36ac97");
+      badge(kindBtn, type);
+      setIcon(kindBtn.createSpan({ cls: "rs-edit-caret", attr: { "aria-hidden": "true" } }), "chevrons-up-down");
+      kindBtn.onclick = openPicker;
+    } else {
+      const kindPill = top.createSpan({ cls: "rs-edit-kind rs-edit-kind-static" });
+      kindPill.style.setProperty("--ink", type.color || "#36ac97");
+      badge(kindPill, type);
+    }
     const star = action(top, "star", "즐겨찾기", () => {
       this.starred = !this.starred;
       star.ariaPressed = String(this.starred);
@@ -140,13 +165,56 @@ class Edit extends Modal {
     this.starred = row.starred;
     star.addClass("rs-star");
     star.ariaPressed = String(row.starred);
+    const folderBtn = top.createEl("button", {
+      cls: "rs-edit-folder",
+      attr: { type: "button" }
+    });
+    setIcon(folderBtn.createSpan({ cls: "rs-edit-folder-icon", attr: { "aria-hidden": "true" } }), "folder");
+    const folderLabel = folderBtn.createSpan({ cls: "rs-edit-folder-name" });
+    const syncFolderLabel = () => {
+      const name = this.targetFolder ? this.targetFolder.split("/").pop() : "기록실";
+      const full = this.targetFolder || "기록실";
+      folderLabel.textContent = name;
+      folderBtn.title = folderBtn.ariaLabel = (this.row.path ? "폴더 이동: " : "저장 폴더: ") + full;
+    };
+    syncFolderLabel();
+    folderBtn.onclick = () => {
+      const { FolderPicker } = require("./explorer");
+      new FolderPicker(this.app, async chosen => {
+        if (!this.row.path) {
+          this.targetFolder = normalizeFolder(chosen);
+          syncFolderLabel();
+          return;
+        }
+        const curDir = this.row.path.includes("/") ? this.row.path.slice(0, this.row.path.lastIndexOf("/")) : "/";
+        if (chosen === curDir) return;
+        try {
+          const moved = await p.moveRecord(this.row, chosen);
+          if (moved && typeof moved === "object" && moved.path) {
+            this.row = observe(this.app.vault, moved);
+          } else if (typeof moved === "string") {
+            this.row = { ...this.row, path: moved };
+          } else {
+            const fileName = this.row.path.includes("/") ? this.row.path.slice(this.row.path.lastIndexOf("/") + 1) : this.row.path;
+            const nextPath = chosen === "/" ? fileName : chosen.replace(/^\/+|\/+$/g, "") + "/" + fileName;
+            this.row = { ...this.row, path: nextPath };
+          }
+          this.targetFolder = normalizeFolder(this.row.path.includes("/") ? this.row.path.slice(0, this.row.path.lastIndexOf("/")) : "");
+          syncFolderLabel();
+          new Notice("폴더를 이동했습니다.");
+        } catch (e) {
+          new Notice(e.message);
+        }
+      }).open();
+    };
+    const topRight = strip(top, "rs-edit-top-right");
     if (row.path) {
-      action(top,"file-text","편집기에서 쓰기",async()=>{
+      action(topRight,"file-text","편집기에서 쓰기",async()=>{
         if (this.dirty) {
           await this.submit();
           if (!this.discard) return;
         } else this.close();
-        p.openNote(row.path);
+        p.openNote(this.row.path);
       },"편집기에서 쓰기").addClass("rs-top-open");
     }
     this.titleInput = root.createEl("textarea", { cls:"rs-title", attr:{ rows:"1","aria-label":"제목", placeholder:"제목" } });
@@ -173,7 +241,9 @@ class Edit extends Modal {
     });
     this.titleObserver.observe(this.titleInput);
     requestAnimationFrame(fitTitle);
-    const grid = root.createDiv({ cls:"rs-grid rs-primary-fields" });
+    const card = root.createDiv({ cls: "rs-edit-card" });
+    card.style.setProperty("--ink", type.color || "#36ac97");
+    const grid = card.createDiv({ cls:"rs-grid rs-primary-fields" });
     this.body = root.createEl("textarea", { cls:"rs-body", attr:{ "aria-label":"본문", placeholder:"내용을 자유롭게 적어 보세요." } });
     this.body.value = row.body;
     this.originalBody=this.body.value;
@@ -212,10 +282,11 @@ class Edit extends Modal {
         const summary=box.createEl("summary",{cls:"rs-section"});
         summary.createSpan({cls:"rs-section-name",text:name});
         setIcon(summary.createSpan({cls:"rs-chevron",attr:{"aria-hidden":"true"}}),"chevron-right");
-        const preview=defs.map(f=>f.label).filter(label=>label!==name).join(" · ");
-        if(preview) summary.createSpan({cls:"rs-tier-preview",text:preview});
+        const defaultPreview=defs.map(f=>f.label).filter(label=>label!==name).join(" · ");
+        const previewEl=summary.createSpan({cls:"rs-tier-preview",text:defaultPreview});
+        if(!defaultPreview) previewEl.hidden=true;
         group=box.createDiv("rs-grid");
-        boxes.push({box,section,defs});
+        boxes.push({box,section,defs,previewEl,defaultPreview});
       }
       for(let i=0; i<defs.length; i++) {
         const def=defs[i];
@@ -237,11 +308,34 @@ class Edit extends Modal {
       }
     }
     const inputs=this.inputs;
+    const refreshTierPreviews=()=>{
+      for(const {defs,previewEl,defaultPreview} of boxes) {
+        const filled=defs
+          .map(d=>{
+            const pair=inputs.find(([k])=>k===d.key);
+            const val=pair?fieldValue(pair[1]).trim():(row.fields[d.key]||"").trim();
+            return val ? `${d.label}: ${val.split(/\r?\n/,1)[0].slice(0,28)}` : "";
+          })
+          .filter(Boolean);
+        if(filled.length) {
+          previewEl.textContent=filled.slice(0,2).join(" · ")+(filled.length>2?` +${filled.length-2}`:"");
+          previewEl.hidden=false;
+          previewEl.addClass("rs-tier-filled");
+        } else {
+          previewEl.textContent=defaultPreview;
+          previewEl.hidden=!defaultPreview;
+          previewEl.removeClass("rs-tier-filled");
+        }
+      }
+    };
+    refreshTierPreviews();
+    grid.addEventListener("input",refreshTierPreviews);
+    grid.addEventListener("change",refreshTierPreviews);
     const loading=!p.ready || !p.views.size;
     const ready=loading ? p.reload() : Promise.resolve();
     if(boxes.length) {
       const defaults={inherit:"기본 · "+(modes[p.prefs.defaultDepth]||"자동"),...modes};
-      const select=choice(top,"양식별 표시 깊이 · 저장 시 기억",defaults,
+      const select=choice(topRight,"양식별 표시 깊이 · 저장 시 기억",defaults,
         this.depths.get(type.id) || preference(p.prefs,type.id));
       select.addClass("rs-depth");
       const apply=()=>{
@@ -332,6 +426,14 @@ class Edit extends Modal {
       }
     }
     const foot = footer(root);
+    const reflectBtn = action(foot, "file-check-2", "문서 본문에 양식 요약 자동 반영", async () => {
+      const next = !(p.prefs.autoReflect !== false);
+      if (await p.updateFromControl({ autoReflect: next })) {
+        reflectBtn.ariaPressed = String(next);
+      }
+    }, "본문 반영");
+    reflectBtn.addClass("rs-foot-reflect");
+    reflectBtn.ariaPressed = String(p.prefs.autoReflect !== false);
     action(foot,"x","취소",() => { this.discard = true; this.close(); }, "취소");
     this.saveBtn = action(foot, "check", "저장", () => this.submit(), "저장");
     this.saveBtn.addClass("mod-cta");
@@ -423,6 +525,8 @@ class Edit extends Modal {
     const draft=this.collect();
     try { next=carryFields(draft,this.values,this.defaults,id=>this.p.kind(id)); }
     catch(e) { return new Notice(e.message); }
+    const targetFolder = normalizeFolder(this.targetFolder);
+    if (!next.path && targetFolder) next.folder = targetFolder;
     const attr=extras(next.fields) || [];
     const message=attributesMessage(attr);
     if(message) return new Notice(message);

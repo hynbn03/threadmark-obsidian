@@ -53,20 +53,46 @@ function due(row, day = localDay()) {
   return Boolean(row.review && row.review <= day);
 }
 const collator = new Intl.Collator("ko",{numeric:true});
-const documents=new WeakMap();
+const hiddenByType = new WeakMap();
+const documents = new WeakMap();
+const searchCache = new WeakMap();
+const collectionsCache = new WeakMap();
+
+function hiddenKeys(type) {
+  if (!type || typeof type !== "object") return null;
+  let hidden = hiddenByType.get(type);
+  if (!hidden) {
+    hidden = new Set(type.fields?.filter(f=>f.hidden).map(f=>f.key));
+    hiddenByType.set(type, hidden);
+  }
+  return hidden;
+}
+
+function createdDayOf(row) {
+  const doc = documents.get(row);
+  if (doc?.createdDay !== undefined) return doc.createdDay;
+  const day = localDay(0, row.created);
+  if (doc) doc.createdDay = day;
+  else documents.set(row, { createdDay: day });
+  return day;
+}
+
 function matchesRow(row,terms,type) {
   let doc=documents.get(row);
-  if(!doc || doc.type!==type) {
-    const hidden=new Set(type?.fields?.filter(f=>f.hidden).map(f=>f.key));
+  if(!doc || doc.type!==type || doc.text===undefined) {
+    const hidden=hiddenKeys(type);
     const text=clean([row.title,row.body,row.source,type?.name,
-      ...Object.keys(row.fields).filter(k=>k!=="$task" && k!=="$origin" && !hidden.has(k)).map(k=>row.fields[k]),...row.tags].join("\n"));
-    doc={type,text,tags:row.tags.map(clean)};
+      ...Object.keys(row.fields).filter(k=>k!=="$task" && k!=="$origin" && (!hidden || !hidden.has(k))).map(k=>row.fields[k]),...row.tags].join("\n"));
+    doc={type,text,tags:row.tags.map(clean),createdDay:doc?.createdDay ?? localDay(0,row.created)};
     documents.set(row,doc);
   }
   return terms.every(match=>match(doc));
 }
 // Stored rows are immutable snapshots. Replacing one invalidates only its own document.
 function search(rows, {scope,type,query,sort,collection,property,value,source,audit},byId,today=localDay()) {
+  const cacheKey = [scope, type, query, sort, collection, property, value, source, audit, today, byId.size, type ? byId.get(type)?.fields?.length : ''].join('\x00');
+  let cache = searchCache.get(rows);
+  if (cache?.has(cacheKey)) return cache.get(cacheKey).slice();
   const terms=query.trim().split(/\s+/).filter(Boolean).map(w=>{
     if(w.startsWith("#")){
       const tag=clean(w.slice(1));
@@ -78,14 +104,21 @@ function search(rows, {scope,type,query,sort,collection,property,value,source,au
   const result=rows.filter(row=>{
     if(type && type!==row.type || source && (row.source!==source || row.sourceIssue) || audit && !row.sourceIssue) return false;
     if(collection && !row.tags.some(t=>t===collection || t.startsWith(collection+"/"))) return false;
-    if(property && value && (row.fields[property]!==value || byId.get(row.type)?.fields?.some(f=>f.key===property && f.hidden))) return false;
+    if(property && value && (row.fields[property]!==value || hiddenKeys(byId.get(row.type))?.has(property))) return false;
     if(scope==="star" && !row.starred || scope==="review" && !due(row,today) ||
-        scope==="today" && localDay(0,row.created)!==today) return false;
+        scope==="today" && createdDayOf(row)!==today) return false;
     return !terms.length || matchesRow(row,terms,byId.get(row.type));
   });
-  return result.sort((a,b)=>sort==="title"?collator.compare(a.title,b.title):
+  result.sort((a,b)=>sort==="title"?collator.compare(a.title,b.title):
     sort==="review"?(a.review||"z").localeCompare(b.review||"z"):
     a[sort]===b[sort]?0:a[sort]<b[sort]?1:-1);
+  if (!cache) {
+    cache = new Map();
+    searchCache.set(rows, cache);
+  }
+  if (cache.size >= 24) cache.delete(cache.keys().next().value);
+  cache.set(cacheKey, result);
+  return result.slice();
 }
 function presetFields(template, today = localDay()) {
   return Object.fromEntries(template.fields.filter(f => !f.hidden && f.default).map(f =>
@@ -94,6 +127,8 @@ function presetFields(template, today = localDay()) {
 
 // A collection is a tag path, not a physical folder. One record can live in several.
 function collections(rows) {
+  const cached = collectionsCache.get(rows);
+  if (cached) return cached.slice();
   const counts = new Map();
   for (const row of rows) {
     const unique = new Set();
@@ -106,7 +141,9 @@ function collections(rows) {
     }
     for (const name of unique) counts.set(name, (counts.get(name)||0)+1);
   }
-  return [...counts].sort(([a],[b])=>a.localeCompare(b,"ko"));
+  const result = [...counts].sort(([a],[b])=>a.localeCompare(b,"ko"));
+  collectionsCache.set(rows, result);
+  return result.slice();
 }
 // Interleave groups without a fixed list of domains or a global template rank.
 function catalogOrder(types,pins) {

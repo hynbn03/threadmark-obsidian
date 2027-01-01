@@ -1,5 +1,5 @@
 const { ItemView, Menu, Modal, Notice, SuggestModal, setIcon } = require("obsidian");
-const { strip, action, cached } = require("./ui");
+const { strip, action, cached, revealList } = require("./ui");
 const { files, folder, neighbors, pageOf, allFolders, displayName } = require("./explorer-model");
 const { EXPLORE, pathMatcher, presetFields } = require("./model");
 
@@ -143,6 +143,7 @@ class Explorer extends ItemView {
     this.history = [];
     this.organizing = false;
     this.selected = new Set();
+    this.searchFrame = null;
   }
   getViewType() { return EXPLORE; }
   getDisplayText() { return "연결 탐색기"; }
@@ -167,8 +168,18 @@ class Explorer extends ItemView {
         "aria-label": "보관함 전체 파일 검색"
       }
     });
-    this.clear = control(search, "clear", "x", "검색 지우기", () => this.search(""));
-    this.query.oninput = () => this.search(this.query.value);
+    this.clear = control(search, "clear", "x", "검색 지우기", () => {
+      this.cancelSearchFrame();
+      this.search("");
+    });
+    this.query.oninput = () => {
+      this.cancelSearchFrame();
+      const win = this.query.ownerDocument?.defaultView || window;
+      this.searchFrame = win.requestAnimationFrame(() => {
+        this.searchFrame = null;
+        if (this.query) this.search(this.query.value);
+      });
+    };
     this.tabs = strip(hub, "rs-ex-bar");
     this.tabButtons = modes.map(([key, icon, label]) => control(this.tabs, key, icon, label, () => {
       const { path } = this.state;
@@ -203,7 +214,15 @@ class Explorer extends ItemView {
     }));
     this.draw();
   }
+  cancelSearchFrame() {
+    if (!this.searchFrame) return;
+    const win = this.query?.ownerDocument?.defaultView || window;
+    win.cancelAnimationFrame(this.searchFrame);
+    this.searchFrame = null;
+  }
+
   async onClose() {
+    this.cancelSearchFrame();
     clearTimeout(this.timer);
     this.timer = null;
     this.p.views.delete(this);
@@ -214,6 +233,7 @@ class Explorer extends ItemView {
   }
 
   recordsMap() {
+    if (this.p.rowsByPath instanceof Map) return this.p.rowsByPath;
     const map = new Map();
     for (const r of (this.p.rows || [])) {
       if (r?.path) map.set(r.path, r);
@@ -222,6 +242,7 @@ class Explorer extends ItemView {
   }
 
   search(query) {
+    this.cancelSearchFrame();
     if (!this.state.query.trim()) this.beforeSearch = this.state.page;
     this.state.query = query;
     this.state.page = query.trim() ? 0 : this.beforeSearch || 0;
@@ -230,6 +251,7 @@ class Explorer extends ItemView {
     if (this.scrolled) this.contentEl.scrollTop = 0;
   }
   go(next, reset = false) {
+    this.cancelSearchFrame();
     if (reset) this.history = [];
     else this.history.push({ state: this.state, focus: this.focusKey(), offset: this.contentEl.scrollTop, before: this.beforeSearch });
     const sort = next.sort ?? this.state.sort;
@@ -239,6 +261,7 @@ class Explorer extends ItemView {
     this.draw();
     this.contentEl.scrollTop = 0;
     this.first();
+    if (this.results) revealList(this.results);
   }
   openFolder(dirPath) {
     this.go({ mode: "folder", path: dirPath || "/" }, true);
@@ -248,6 +271,7 @@ class Explorer extends ItemView {
     else this.query?.focus();
   }
   back() {
+    this.cancelSearchFrame();
     if (this.state.query.trim()) return this.search("");
     const last = this.history.pop();
     if (!last) return;
@@ -257,6 +281,7 @@ class Explorer extends ItemView {
     this.draw();
     if (!this.restore(last.focus)) this.first();
     this.contentEl.scrollTop = last.offset;
+    if (this.results) revealList(this.results);
   }
   focusKey() {
     const el = this.contentEl.ownerDocument.activeElement;
@@ -805,4 +830,4 @@ class Explorer extends ItemView {
   }
 }
 
-module.exports = { Explorer, EXPLORE };
+module.exports = { Explorer, EXPLORE, FolderPicker };

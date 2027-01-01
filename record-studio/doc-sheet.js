@@ -127,9 +127,23 @@ class DocSheetController {
       return;
     }
     if (this.savingPaths.has(file.path)) return;
+    const prev = this.leaves.get(leaf);
+    const activeEl = view.contentEl.ownerDocument?.activeElement;
+    const indexed = this.p.rowsByPath?.get(file.path);
+    const needsRender = row => !prev || prev.path !== row.path || prev.raw !== row.raw || !prev.hosts.every(h => h.isConnected);
+    const isFocusedInCard = row => prev && prev.path === row.path && activeEl && prev.hosts.some(h => h.contains(activeEl));
+
+    if (indexed && needsRender(indexed) && !isFocusedInCard(indexed)) {
+      this.renderLeaf(leaf, view, file, indexed, !prev || prev.path !== indexed.path);
+    }
+
+    const indexedTime = indexed?.updated ? Date.parse(indexed.updated) : 0;
+    const staleIndexed = indexed && file.stat?.mtime && (!indexedTime || file.stat.mtime > indexedTime);
+    if (indexed && !staleIndexed) return;
+
     let row;
     try {
-      row = await this.p.store.read(file, false);
+      row = await this.p.store.read(file, true);
     } catch {
       return;
     }
@@ -138,18 +152,18 @@ class DocSheetController {
       this.clearLeaf(leaf);
       return;
     }
-    const prev = this.leaves.get(leaf);
-    const activeEl = view.contentEl.ownerDocument?.activeElement;
-    if (prev && prev.path === row.path && prev.raw === row.raw && prev.hosts.every(h => h.isConnected)) {
+    const cur = this.leaves.get(leaf);
+    const curActive = view.contentEl.ownerDocument?.activeElement;
+    if (cur && cur.path === row.path && cur.raw === row.raw && cur.hosts.every(h => h.isConnected)) {
       return;
     }
-    if (prev && prev.path === row.path && activeEl && prev.hosts.some(h => h.contains(activeEl))) {
+    if (cur && cur.path === row.path && curActive && cur.hosts.some(h => h.contains(curActive))) {
       return;
     }
-    this.renderLeaf(leaf, view, file, row);
+    this.renderLeaf(leaf, view, file, row, !cur || cur.path !== row.path);
   }
 
-  renderLeaf(leaf, view, file, row) {
+  renderLeaf(leaf, view, file, row, animate = false) {
     const { p } = this;
     const root = view.contentEl;
     root.addClass(ACTIVE_CLS);
@@ -168,17 +182,17 @@ class DocSheetController {
       if (meta) meta.after(host);
       else container.prepend(host);
       hosts.push(host);
-      syncers.push(this.buildCard(host, leaf, view, file, row, type, isCollapsed, syncers));
+      syncers.push(this.buildCard(host, leaf, view, file, row, type, isCollapsed, syncers, animate));
     }
 
     this.leaves.set(leaf, { path: row.path, raw: row.raw, hosts, syncers });
   }
 
-  buildCard(host, leaf, view, file, initialRow, type, isCollapsed, siblingSyncers) {
+  buildCard(host, leaf, view, file, initialRow, type, isCollapsed, siblingSyncers, animate = false) {
     const { p } = this;
     let currentRow = initialRow;
     let dirty = false;
-    const card = host.createDiv({ cls: "rs-doc-card" });
+    const card = host.createDiv({ cls: animate ? "rs-doc-card rs-doc-enter" : "rs-doc-card" });
     card.style.setProperty("--ink", type.color || "#36ac97");
     if (isCollapsed) card.addClass("rs-doc-collapsed");
 
@@ -200,6 +214,33 @@ class DocSheetController {
     });
     star.addClass("rs-star");
     star.ariaPressed = String(currentRow.starred);
+
+    const dirPath = currentRow.path.includes("/") ? currentRow.path.slice(0, currentRow.path.lastIndexOf("/")) : "/";
+    const folderName = dirPath === "/" ? "/" : dirPath.split("/").pop();
+    const folderBtn = top.createEl("button", {
+      cls: "rs-doc-folder",
+      attr: { type: "button", title: "폴더 이동: " + dirPath, "aria-label": "폴더 이동: " + dirPath }
+    });
+    setIcon(folderBtn.createSpan({ cls: "rs-doc-folder-icon", attr: { "aria-hidden": "true" } }), "folder");
+    const folderLabel = folderBtn.createSpan({ cls: "rs-doc-folder-name", text: folderName });
+    folderBtn.onclick = () => {
+      new (require("./explorer").FolderPicker)(p.app, async chosen => {
+        const curDir = currentRow.path.includes("/") ? currentRow.path.slice(0, currentRow.path.lastIndexOf("/")) : "/";
+        if (chosen === curDir) return;
+        if (dirty) await persist({});
+        try {
+          const moved = await p.moveRecord(currentRow, chosen);
+          if (moved && typeof moved === "object" && moved.path) currentRow = moved;
+          const nextDir = currentRow.path.includes("/") ? currentRow.path.slice(0, currentRow.path.lastIndexOf("/")) : "/";
+          const nextName = nextDir === "/" ? "/" : nextDir.split("/").pop();
+          folderLabel.textContent = nextName;
+          folderBtn.title = folderBtn.ariaLabel = "폴더 이동: " + nextDir;
+          new Notice("폴더를 이동했습니다.");
+        } catch (e) {
+          new Notice(e.message);
+        }
+      }).open();
+    };
 
     const status = top.createSpan({ cls: "rs-doc-status", attr: { role: "status" } });
 
