@@ -816,5 +816,22 @@
   "본문을 불러오지 못했습니다.": "Couldn’t load body.",
   "미리보기": "Preview",
   "미리볼 기록을 선택하세요.": "Select a record to preview.",
-  "저장됨": "Saved"
+  "저장됨": "Saved",
+  "열기": "Open",
+  "할 일 추가 후 Enter": "Add a task and press Enter",
+  "할 일 추가": "Add task",
+  "할 일 위치를 찾을 수 없습니다.": "Couldn’t find the task line.",
+  "할 일 상태를 저장하지 못했습니다.": "Couldn’t save task status.",
+  "할 일을 추가하지 못했습니다.": "Couldn’t add the task.",
+  "할 일 완료 현황": "Task progress",
+  "할 일 진행 현황": "Task progress",
+  "할 일 빠르게 추가": "Quick-add task",
+  "할 일": "Task",
+  "1주": "1 week",
+  "해제": "Clear",
+  "+ 태그": "+ Tags",
+  "+ 복습일": "+ Review date",
+  "할 일 ": "Tasks ",
+  "심화 질문 (": "Deep prompts (",
+  " 완료": " done"
 }

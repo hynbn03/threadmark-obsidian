@@ -73,15 +73,24 @@ function controlText(el) {
   const value = el.value;
   return initial && initial.displayed === value ? initial.value : value;
 }
+function syncPillSelect(el) {
+  if (!el || el.tagName !== "SELECT") return;
+  el.classList.toggle("rs-select-empty", !el.value);
+  const group = el.parentElement?.querySelector?.(".rs-pill-group");
+  if (!group) return;
+  for (const btn of group.querySelectorAll(".rs-pill-btn")) {
+    btn.ariaPressed = String(btn.dataset.value === el.value);
+  }
+}
 function field(parent, def, value = "") {
   const label = parent.createEl("label", { cls:"rs-field" });
   label.createSpan({ text:def.label });
   const long = def.type === "long" || (def.type !== "select" && /[\r\n]/.test(value));
   if (long) label.addClass("rs-full");
   const el = label.createEl(long ? "textarea" : def.type === "select" ? "select" : "input");
+  const options = def.type === "select" ? [...(def.options || [])] : [];
   if (el.tagName === "SELECT") {
     el.createEl("option",{ text:"선택 안 함", value:"" });
-    const options = [...(def.options || [])];
     if (value && !options.includes(value)) options.push(value);
     options.forEach(text => el.createEl("option", { text, value:text }));
   } else {
@@ -95,9 +104,28 @@ function field(parent, def, value = "") {
     if (el.tagName === "INPUT" && el.value !== value && value) { el.type = "text"; el.value = value; }
   }
   if (el.tagName === "SELECT") {
-    const syncEmpty = () => el.classList.toggle("rs-select-empty", !el.value);
-    syncEmpty();
-    el.addEventListener("change", syncEmpty);
+    if (def.pills && options.length > 0 && options.length <= 6) {
+      label.addClass("rs-field-pills");
+      el.addClass("rs-sr-select");
+      const group = label.createDiv({ cls: "rs-pill-group", attr: { role: "radiogroup", "aria-label": def.label } });
+      for (const text of options) {
+        const btn = group.createEl("button", {
+          cls: "rs-pill-btn",
+          text,
+          attr: { type: "button", "aria-pressed": String(el.value === text) }
+        });
+        btn.dataset.value = text;
+        btn.onclick = e => {
+          e.preventDefault();
+          e.stopPropagation();
+          el.value = el.value === text ? "" : text;
+          syncPillSelect(el);
+          el.dispatchEvent(new Event("change", { bubbles: true }));
+        };
+      }
+    }
+    syncPillSelect(el);
+    el.addEventListener("change", () => syncPillSelect(el));
   } else if (!long && def.type === "url") {
     label.addClass("rs-field-url");
     const btn = label.createEl("button", {
@@ -140,4 +168,4 @@ function footer(root) {
   while(root.firstChild!==scroll) scroll.appendChild(root.firstChild);
   return strip(root,"rs-foot");
 }
-module.exports = { strip, action, badge, field, fillText, controlText, footer, motionModes, revealList, savedNotice, cached, choice };
+module.exports = { strip, action, badge, field, syncPillSelect, fillText, controlText, footer, motionModes, revealList, savedNotice, cached, choice };

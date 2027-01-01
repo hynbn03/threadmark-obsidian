@@ -14,6 +14,7 @@ const { isDetail } = require("./specialties");
 const { sourceBody } = require("./links");
 const { stripSummary } = require("./doc-sync");
 const { PreviewPanel, QuickPreviewModal } = require("./preview");
+const { filterDisplayTags, parseTaskStats } = require("./task-utils");
 const {VIEW}=require("./model");
 const {FOLDER}=require("./store");
 const mainButtons=".rs-open, tbody td:first-child button";
@@ -43,6 +44,7 @@ function actions(anchor) {
 const ZOTERO_META_RE = /^(?:Citekey|Authors?|Year|DOI|URL|Title|Journal|Tags|Date|Created|Modified)\s*:\s*.*$/i;
 const BOILERPLATE_LINE_RE = /^(?:to\s*do|review|idea|day\s*planner)\s*:?$/i;
 const HR_RE = /^(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/;
+const PRIORITY_EMOJI_RE = /(?:🔺|⏫|🔼|🔽|⏬|⬆\uFE0F?|⬇\uFE0F?)/g;
 
 function normalizeCompare(text) {
   return String(text ?? "")
@@ -103,6 +105,7 @@ function cleanSnippet(raw, title = "") {
     } else {
       line = line.replace(/^(?:[-*+]|\d+\.)[ \t]+/, "").trim();
     }
+    line = line.replace(PRIORITY_EMOJI_RE, " ");
     line = line.replace(/\[\s\]/g, " ");
     line = unwrapInline(line).replace(/\s+/g, " ").trim();
     if (!line || HR_RE.test(line) || BOILERPLATE_LINE_RE.test(line) || ZOTERO_META_RE.test(line)) continue;
@@ -299,7 +302,10 @@ class Library extends ItemView {
     this.results = workspace.createDiv("rs-results");
     this.previewPane = workspace.createEl("aside",{cls:"rs-preview-pane"});
     this.previewPane.hidden = true;
-    this.previewPanel = new PreviewPanel(p,this.previewPane,{onClose:()=>this.closePreview()});
+    this.previewPanel = new PreviewPanel(p,this.previewPane,{
+      onClose:()=>this.closePreview(),
+      onMutate:()=>{ void this.p.reload(); }
+    });
     this.query.onkeydown=this.results.onkeydown=e=>this.navigate(e);
     this.results.onscroll=()=>{this.scrolled=this.results.scrollTop>0;};
     this.draw();
@@ -816,9 +822,25 @@ class Library extends ItemView {
     line.dataset.recordPath=row.path;
     line.style.setProperty("--ink",type.color);
     const main = line.createEl("button",{cls:"rs-open",attr:{type:"button","aria-label":title+" · "+type.name}});
-    main.onclick = ()=>this.openRow(row,main);
+    main.onclick = () => {
+      if (this.previewOpen && this.isWidePreview()) {
+        this.previewRow(row);
+      } else {
+        this.openRow(row, main);
+      }
+    };
+    main.ondblclick = () => this.openRow(row, main);
     const meta = main.createSpan("rs-line rs-meta");
     badge(meta,type);
+    const taskStats = parseTaskStats(typeof row.body === "string" ? row.body : "");
+    if (taskStats.total > 0) {
+      const done = taskStats.done === taskStats.total;
+      meta.createSpan({
+        cls: "rs-task-pill" + (done ? " is-done" : ""),
+        text: `✓ ${taskStats.done}/${taskStats.total}`,
+        attr: { title: "할 일 완료 현황" }
+      });
+    }
     const status = type.fields.find(f=>!f.hidden && f.type==="select" && rowFields[f.key]);
     if (row.sourceIssue) meta.createSpan({cls:"rs-issue",text:row.sourceIssue});
     if (status) meta.createSpan({text:rowFields[status.key]});
@@ -858,22 +880,28 @@ class Library extends ItemView {
     }
     const snippet = rowSnippet(row);
     if (snippet) copy.createSpan({cls:"rs-snippet",text:snippet});
-    const words=new Set(title.split(/\s+/));
-    const tags=tagsList.map(x=>"#"+x).filter(tag=>!words.has(tag));
-    if(tags.length) copy.createSpan({cls:"rs-tags",text:tags.join("  ")});
+    const displayTags = filterDisplayTags(tagsList, row, taskStats.total);
+    if (displayTags.length) {
+      const tagWrap = copy.createSpan("rs-tags");
+      for (const tag of displayTags.slice(0, 3)) {
+        tagWrap.createSpan({ cls: "rs-tag-pill", text: tag });
+      }
+      if (displayTags.length > 3) {
+        tagWrap.createSpan({
+          cls: "rs-tag-pill rs-tag-more",
+          text: `+${displayTags.length - 3}`,
+          attr: { title: displayTags.slice(3).join(", ") }
+        });
+      }
+    }
     main.setAttribute("aria-description",[...meta.children,...copy.children].filter(node=>!node.matches(".rs-kind,strong")).map(node=>{
       if(node.matches(".rs-card-fields")) return [...node.children].map(c=>[...c.children].map(s=>s.textContent).join(" ")).join(" · ");
+      if(node.matches(".rs-tags")) return [...node.children].map(c=>c.textContent).join(", ");
       return node.textContent;
     }).join(" · "));
     const side = strip(line,"rs-side");
     if (!this.filter.chronological && row.updated) side.createSpan({text:localDay(0,row.updated).slice(5),attr:{title:"수정일"}});
     action(side,"eye","미리보기",()=>this.previewRow(row)).addClass("rs-secondary");
-    action(side,"sliders-horizontal","빠른 모달 편집",()=>{
-      const restore=this.returnTarget(main);
-      p.edit(row).restoreFocus=restore;
-    }).addClass("rs-secondary");
-    action(side,"network","연결 탐색",()=>p.openExplorer(row.path)).addClass("rs-secondary");
-    if(active(p)) action(side,"calendar-plus","플래너에 연결",()=>connectRow(p,row)).addClass("rs-secondary");
     const star = action(side,"star","즐겨찾기",async () => {
       if(star.ariaBusy==="true")return;
       star.ariaBusy="true";
