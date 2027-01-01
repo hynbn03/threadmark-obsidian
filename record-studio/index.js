@@ -11,10 +11,13 @@ const { VIEW, EXPLORE, capture, presetFields, initialFilter, catalogOrder } = re
 const { registerPlanner } = require("./planner");
 const { enhance } = require("./specialties");
 const {observe,attach,linkFor,inspect}=require("./links");
-const builtins=[templates[0],...extensions,...templates.slice(1)].map(enhance);
+const builtins=Object.freeze([templates[0],...extensions,...templates.slice(1)].map(enhance));
+const builtinById=new Map(builtins.map(t=>[t.id,t]));
 
 module.exports = class Studio extends Plugin {
   async onload() {
+    this.builtins = builtins;
+    this.builtinById = builtinById;
     this.views = new Set();
     this.openEdits=new Set();
     this.recovery=new Recovery(this.app,message=>new Notice(message,10000));
@@ -185,17 +188,30 @@ module.exports = class Studio extends Plugin {
         this.timer=setTimeout(()=>this.reload(),32);
     };
     for (const event of ["create","delete","modify","rename"]) this.registerEvent(this.app.vault.on(event,(file,old)=>handle(event,file,old)));
-    this.register(()=>{clearTimeout(this.timer);this.stopped=true;});
-    // Keep small libraries and very large vaults on demand. Never write a disk index.
+    this.register(()=>{clearTimeout(this.timer);this.cancelHydration();this.stopped=true;});
+    // Hydrate instantly from metadataCache (0 disk I/O), then backfill full snapshots in chunks.
     this.app.workspace.onLayoutReady(()=>{
-      if(this.stopped || !window.requestIdleCallback)return;
-      const id=window.requestIdleCallback(()=>{
-        if(this.stopped || this.loading || this.ready || this.failed)return;
-        const files=this.app.vault.getMarkdownFiles?.() || this.app.vault.getAbstractFileByPath("기록실")?.children;
-        if(files?.length>=200 && files.length<=10000 &&
-          files.reduce((n,f)=>n+(f.stat?.size||0),0)<=32*1024*1024)void this.reload();
-      });
-      this.register(()=>window.cancelIdleCallback(id));
+      if(this.stopped) return;
+      if(!this.ready && !this.loading && !this.failed) {
+        const cached=typeof this.store.listCached==="function" ? this.store.listCached() : [];
+        if(cached.length) {
+          this.indexRows(cached);
+          this.ready=true;
+          this.redraw();
+          this.docSheet?.refreshAll();
+          this.scheduleHydration();
+          return;
+        }
+        if(window.requestIdleCallback) {
+          const id=window.requestIdleCallback(()=>{
+            if(this.stopped || this.loading || this.ready || this.failed) return;
+            const files=this.app.vault.getMarkdownFiles?.() || this.app.vault.getAbstractFileByPath("기록실")?.children;
+            if(files?.length>=200 && files.length<=10000 &&
+              files.reduce((n,f)=>n+(f.stat?.size||0),0)<=32*1024*1024) void this.reload();
+          });
+          this.register(()=>window.cancelIdleCallback(id));
+        }
+      }
     });
   }
   syncToolCommands() {
@@ -212,8 +228,102 @@ module.exports = class Studio extends Plugin {
       this.commandsByTool.set(id,name);
     }
   }
+  scheduleHydration() {
+    if(this.stopped || this.hydrating) return;
+    const run=()=>{
+      this.hydrationTimer=null;
+      this.hydrationIdleId=null;
+      if(this.stopped) return;
+      void this.hydrateFull();
+    };
+    if(typeof window!=="undefined" && typeof window.requestIdleCallback==="function") {
+      this.hydrationIdleId=window.requestIdleCallback(run);
+    } else {
+      this.hydrationTimer=setTimeout(run,16);
+    }
+  }
+  cancelHydration() {
+    if(this.hydrationIdleId!=null && typeof window!=="undefined" && typeof window.cancelIdleCallback==="function") {
+      window.cancelIdleCallback(this.hydrationIdleId);
+      this.hydrationIdleId=null;
+    }
+    if(this.hydrationTimer!=null) {
+      clearTimeout(this.hydrationTimer);
+      this.hydrationTimer=null;
+    }
+    const resolve=this.hydrationResolve;
+    this.hydrationResolve=null;
+    if(resolve) resolve();
+    this.hydrating=false;
+  }
+  async hydrateFull() {
+    if(this.stopped || this.hydrating) return;
+    const targets=this.rows.filter(r=>r._partial).map(r=>r.path);
+    if(!targets.length) return;
+    this.hydrating=true;
+    const CHUNK=24;
+    let anyUpdated=false;
+    try {
+      for(let i=0;i<targets.length;i+=CHUNK) {
+        if(this.stopped) return;
+        const slice=targets.slice(i,i+CHUNK);
+        const loaded=await this.store.batch(slice,true);
+        if(this.stopped) return;
+        let chunkChanged=false;
+        const nextRows=this.rows.slice();
+        const nextMap=new Map(this.rowsByPath);
+        for(let j=0;j<slice.length;j++) {
+          const path=slice[j];
+          const full=loaded[j];
+          const cur=nextMap.get(path);
+          if(!cur || !cur._partial) continue;
+          if(!full) {
+            nextMap.delete(path);
+            const idx=nextRows.findIndex(r=>r.path===path);
+            if(idx>=0) nextRows.splice(idx,1);
+            chunkChanged=true;
+            continue;
+          }
+          const checked=full.source ? observe(this.app.vault,full) : full;
+          nextMap.set(path,checked);
+          const idx=nextRows.findIndex(r=>r.path===path);
+          if(idx>=0) nextRows[idx]=checked;
+          chunkChanged=true;
+        }
+        if(chunkChanged) {
+          anyUpdated=true;
+          this.rows=nextRows;
+          this.rowsByPath=nextMap;
+          this.redraw();
+        }
+        if(i+CHUNK<targets.length && !this.stopped) {
+          await new Promise(resolve=>{
+            this.hydrationResolve=resolve;
+            const done=()=>{
+              this.hydrationIdleId=null;
+              this.hydrationTimer=null;
+              if(this.hydrationResolve===resolve) this.hydrationResolve=null;
+              resolve();
+            };
+            if(typeof window!=="undefined" && typeof window.requestIdleCallback==="function") {
+              this.hydrationIdleId=window.requestIdleCallback(done);
+            } else {
+              this.hydrationTimer=setTimeout(done,16);
+            }
+          });
+        }
+      }
+      if(anyUpdated && !this.stopped) this.docSheet?.refreshAll();
+    } finally {
+      this.hydrationResolve=null;
+      this.hydrating=false;
+    }
+  }
   catalog() {
-    this.types = catalogOrder([...builtins,...this.prefs.custom],this.prefs.pins);
+    const base=this.builtins || builtins;
+    const overrides=this.prefs.overrides || {};
+    const effectiveBuiltins=base.map(t=>Object.hasOwn(overrides,t.id) ? overrides[t.id] : t);
+    this.types = catalogOrder([...effectiveBuiltins,...this.prefs.custom],this.prefs.pins);
     this.byId = new Map(this.types.map(t=>[t.id,t]));
     const listed = new Set([...this.prefs.pins,...this.prefs.custom.map(t=>t.id)]);
     if (this.prefs.legacyCommands) for (const t of templates) listed.add(t.id);
@@ -263,7 +373,7 @@ module.exports = class Studio extends Plugin {
       const motionChanged=this.prefs.motion!==next.motion;
       this.prefs=next;
       if(motionChanged) this.syncMotion();
-      if (values.custom || values.pins || external) this.catalog();
+      if (values.custom || values.pins || Object.hasOwn(values,"overrides") || external) this.catalog();
       if(values.tools || external)this.syncToolCommands();
       this.redraw();
       for (const manager of this.managers) this.refreshView(manager);
@@ -294,6 +404,16 @@ module.exports = class Studio extends Plugin {
     return modal;
   }
   edit(row,dirty=false,openContext=false) {
+    if(row?._partial && row.path) {
+      return this.store.read(row.path,false).then(full=>{
+        if(this.stopped) return;
+        if(!full) return new Notice("해당 파일을 찾을 수 없습니다.");
+        this.setRow(full);
+        return this.edit(full,dirty,openContext);
+      }).catch(e=>{
+        new Notice("기록을 읽지 못했습니다. "+e.message);
+      });
+    }
     const modal = new (require("./forms").Edit)(this,row,document.activeElement);
     modal.dirty = dirty;
     modal.openContext = openContext;
@@ -523,7 +643,17 @@ module.exports = class Studio extends Plugin {
     // Events arriving during an asynchronous read belong to the next pass.
     const warnings=this.store.warnings?.size;
     let rows=this.rows;
-    if(!this.ready) this.full=true;
+    if(!this.ready) {
+      const cached=typeof this.store.listCached==="function" ? this.store.listCached() : [];
+      if(cached.length) {
+        rows=cached;
+        this.indexRows(cached);
+        this.ready=true;
+        this.redraw();
+        this.docSheet?.refreshAll();
+      }
+      this.full=true;
+    }
     while(this.full || this.changes.size) {
       const paths=[...this.changes];
       this.changes.clear();

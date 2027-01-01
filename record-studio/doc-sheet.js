@@ -213,7 +213,7 @@ class DocSheetController {
       void persist({ starred: next });
     });
     star.addClass("rs-star");
-    star.ariaPressed = String(currentRow.starred);
+    star.ariaPressed = String(!!currentRow.starred);
 
     const dirPath = currentRow.path.includes("/") ? currentRow.path.slice(0, currentRow.path.lastIndexOf("/")) : "/";
     const folderName = dirPath === "/" ? "/" : dirPath.split("/").pop();
@@ -256,6 +256,15 @@ class DocSheetController {
 
     action(tools, "sliders-horizontal", "상세 편집 창 열기", async () => {
       if (dirty) await persist({});
+      else if (currentRow._partial) {
+        try {
+          const fresh = await p.store.read(file, false);
+          if (fresh) currentRow = fresh;
+        } catch (e) {
+          new Notice(e.message);
+          return;
+        }
+      }
       p.edit(currentRow);
     });
     action(tools, "library", "기록실 열기", () => p.open());
@@ -276,14 +285,22 @@ class DocSheetController {
 
     const renderGroup = (parent, defs) => {
       const grid = parent.createDiv("rs-doc-grid");
-      const visible = defs.filter(def => !(type.writing && BODY_SKIP_KEYS.has(def.key) && !currentRow.fields[def.key]));
+      const rowFields = currentRow.fields || {};
+      const visible = defs.filter(def => !(type.writing && BODY_SKIP_KEYS.has(def.key) && !rowFields[def.key]));
+      let run = [];
+      const flushRun = () => {
+        if (run.length % 2 === 1) run[run.length - 1].addClass("rs-doc-span");
+        run = [];
+      };
       for (let i = 0; i < visible.length; i++) {
         const def = visible[i];
-        const el = field(grid, def, currentRow.fields[def.key]);
-        const isLong = def.type === "long";
-        const prevLong = i === 0 || visible[i - 1].type === "long";
-        const nextLong = i === visible.length - 1 || visible[i + 1].type === "long";
-        if (isLong || (prevLong && nextLong)) el.parentElement.addClass("rs-doc-span");
+        const el = field(grid, def, rowFields[def.key]);
+        if (def.type === "long") {
+          flushRun();
+          el.parentElement.addClass("rs-doc-span");
+        } else {
+          run.push(el.parentElement);
+        }
         if (def.type === "date") {
           const syncEmpty = () => el.classList.toggle("rs-date-empty", !el.value);
           syncEmpty();
@@ -292,13 +309,14 @@ class DocSheetController {
         }
         inputs.push([def.key, el]);
       }
+      flushRun();
       if (!grid.childElementCount) grid.remove();
     };
 
     if (groups.core?.length) renderGroup(bodyWrap, groups.core);
 
     const extraSections = Object.entries(groups).filter(([sec, defs]) => sec !== "core" && defs.length);
-    const hasExtraValue = extraSections.some(([, defs]) => defs.some(d => currentRow.fields[d.key]));
+    const hasExtraValue = extraSections.some(([, defs]) => defs.some(d => currentRow.fields?.[d.key]));
     let moreHint = null;
     const extraDefs = extraSections.flatMap(([, defs]) => defs);
     const updateMoreHint = () => {
@@ -306,7 +324,7 @@ class DocSheetController {
       const filled = extraDefs
         .map(d => {
           const pair = inputs.find(([k]) => k === d.key);
-          const val = pair ? readFieldValue(pair[1]).trim() : (currentRow.fields[d.key] || "").trim();
+          const val = pair ? readFieldValue(pair[1]).trim() : (currentRow.fields?.[d.key] || "").trim();
           return val ? `${d.label}: ${val.split(/\r?\n/, 1)[0].slice(0, 28)}` : "";
         })
         .filter(Boolean);
@@ -333,8 +351,8 @@ class DocSheetController {
     }
 
     const metaRow = bodyWrap.createDiv("rs-doc-meta");
-    const tagInput = field(metaRow, { label: "태그", placeholder: "쉼표 또는 공백으로 구분" }, currentRow.tags.join(", "));
-    const reviewInput = field(metaRow, { label: "다시 볼 날짜", type: "date" }, currentRow.review);
+    const tagInput = field(metaRow, { label: "태그", placeholder: "쉼표 또는 공백으로 구분" }, (currentRow.tags || []).join(", "));
+    const reviewInput = field(metaRow, { label: "다시 볼 날짜", type: "date" }, currentRow.review || "");
     const syncReviewEmpty = () => reviewInput.classList.toggle("rs-date-empty", !reviewInput.value);
     syncReviewEmpty();
     reviewInput.addEventListener("input", syncReviewEmpty);
@@ -398,7 +416,7 @@ class DocSheetController {
         if (status.isConnected) status.textContent = "저장 중…";
         try {
           const fresh = await p.store.read(file, false);
-          if (!fresh) throw Error("노트를 다시 읽어 주세요.");
+          if (!fresh || fresh._partial) throw Error("노트를 다시 읽어 주세요.");
           currentRow = fresh;
           const next = collectDraft(patch);
           const saved = await p.write(next, false);

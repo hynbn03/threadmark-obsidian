@@ -302,14 +302,25 @@
 }
 
 /* FolderPicker & NamePrompt dialogs */
+.suggestion-item.rs-ex-folder-pick,
 .rs-ex-folder-pick {
   display: flex;
+  justify-content: flex-start;
   align-items: flex-start;
-  gap: 8px;
+  gap: 10px;
+  text-align: left;
 }
-.rs-ex-pick-icon { margin-top: 2px; color: var(--rs-key); flex: none; }
-.rs-ex-pick-copy { display: grid; gap: 1px; min-width: 0; }
-.rs-ex-pick-copy .rs-ex-path { font-size: 11px; color: var(--rs-dim); }
+.rs-ex-pick-icon { display: inline-flex; margin-top: 2px; color: var(--rs-key); flex: 0 0 auto; }
+.rs-ex-pick-copy { display: grid; gap: 1px; flex: 1 1 auto; min-width: 0; text-align: left; }
+.rs-ex-pick-copy strong { overflow-wrap: anywhere; text-align: left; }
+.rs-ex-pick-copy .rs-ex-path {
+  font-size: 11px;
+  color: var(--rs-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
 .rs-ex-prompt { width: min(380px, 92vw); }
 .rs-ex-prompt h3 { margin: 0 0 12px; font-size: 16px; }
 .rs-ex-input {

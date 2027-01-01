@@ -213,7 +213,7 @@
 
 .rs-doc-meta {
   display: grid;
-  grid-template-columns: minmax(0, 1.4fr) minmax(130px, 0.7fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px 14px;
   padding-top: 8px;
   border-top: 1px dashed var(--rs-rule);
@@ -247,7 +247,7 @@
 
 .rs-doc-more-hint {
   font-weight: 400;
-  opacity: 0.72;
+  opacity: 0.86;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -262,7 +262,7 @@
 .rs-doc-card input[type="date"].rs-date-empty,
 .rs-dialog input[type="date"].rs-date-empty {
   color: var(--rs-dim);
-  opacity: 0.72;
+  opacity: 0.88;
 }
 
 .rs-doc-sub {

@@ -65,6 +65,53 @@ function isTimestamp(value) {
     isDate(value.slice(0,10)) && Number.isFinite(Date.parse(value));
 }
 
+function toIso(value, fallback) {
+  if (typeof value === 'string' && isTimestamp(value)) return value;
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+    try { return new Date(value).toISOString(); } catch {}
+  }
+  return fallback;
+}
+
+function cachedRow(file, fm) {
+  try {
+    const type = typeof fm.type === 'string' ? fm.type : '';
+    const fallbackTitle = (typeof file.basename === 'string' && file.basename)
+      ? file.basename
+      : file.path.slice(file.path.lastIndexOf('/') + 1).replace(/\.md$/i, '');
+    const title = (typeof fm.title === 'string' && fm.title)
+      ? fm.title
+      : (typeof fm.title === 'number' || typeof fm.title === 'boolean' ? String(fm.title) : fallbackTitle);
+    const nowIso = new Date(file.stat?.mtime || file.stat?.ctime || Date.now()).toISOString();
+    const created = toIso(fm.created, toIso(file.stat?.ctime, nowIso));
+    const updated = toIso(fm.updated, toIso(file.stat?.mtime, created));
+    const starred = typeof fm.starred === 'boolean' ? fm.starred : false;
+    const source = typeof fm.source === 'string' ? fm.source : '';
+    const review = (typeof fm.review === 'string' && isDate(fm.review)) ? fm.review : '';
+    const tags = Array.isArray(fm.tags)
+      ? fm.tags.map(t => cleanTag(t)).filter(Boolean)
+      : (typeof fm.tags === 'string' ? fm.tags.split(/[,\s]+/).map(cleanTag).filter(Boolean) : []);
+    const fields = Object.create(null);
+    if (fm.fields && typeof fm.fields === 'object' && !Array.isArray(fm.fields)) {
+      for (const k of Object.keys(fm.fields)) {
+        if (!/^[\x20-\x7e]+$/.test(k)) continue;
+        const v = fm.fields[k];
+        if (typeof v === 'string') fields[k] = v;
+        else if (typeof v === 'number' || typeof v === 'boolean') fields[k] = String(v);
+        else if (v == null) fields[k] = '';
+      }
+    }
+    const row = validate({ type, title, body: '', fields, created, updated, starred, source, review, tags });
+    row.path = file.path;
+    row._partial = true;
+    row[recordFile] = file;
+    return row;
+  } catch (error) {
+    if (error instanceof TypeError) return null;
+    throw error;
+  }
+}
+
 function validate({ type, title, body, fields, created, updated, starred, source, review, tags }) {
   if (typeof type !== 'string' || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(type)) throw new TypeError('Invalid record type: expected a lowercase slug');
   if (!title || typeof title !== 'string') throw new TypeError('Invalid record title: expected a nonempty string');
@@ -281,6 +328,40 @@ class RecordStore {
     return row;
   }
 
+  listCached() {
+    const rawFiles = typeof this.vault.getMarkdownFiles === 'function'
+      ? this.vault.getMarkdownFiles()
+      : collectMarkdown(this.vault.getAbstractFileByPath(FOLDER));
+    const getCache = typeof this.metadataCache?.getFileCache === 'function'
+      ? this.metadataCache.getFileCache.bind(this.metadataCache)
+      : null;
+    if (!getCache) return [];
+    const rows = [];
+    const times = new Map();
+    for (let i = 0; i < rawFiles.length; i++) {
+      const f = rawFiles[i];
+      if (!f || !validPath(f.path)) continue;
+      const w = this.#warm.get(f);
+      if (w && !w.row._partial && typeof w.row.raw === 'string' &&
+          f.stat?.mtime > 0 && typeof f.stat.size === 'number' &&
+          w.mtime === f.stat.mtime && w.size === f.stat.size &&
+          this.#versions.get(f)?.raw === w.row.raw &&
+          this.vault.getAbstractFileByPath(f.path) === f) {
+        rows.push(w.row);
+        times.set(w.row, w.updatedMs);
+        continue;
+      }
+      const cache = getCache(f);
+      const fm = cache?.frontmatter;
+      if (!fm || fm['record-studio'] !== 1) continue;
+      const row = cachedRow(f, fm);
+      if (!row) continue;
+      rows.push(row);
+      times.set(row, Date.parse(row.updated) || 0);
+    }
+    return rows.sort((a,b)=>times.get(b)-times.get(a)||a.path.localeCompare(b.path));
+  }
+
   async list() {
     this.warnings.clear();
     const rawFiles = typeof this.vault.getMarkdownFiles === 'function'
@@ -297,7 +378,8 @@ class RecordStore {
         if (cache != null && (!cache.frontmatter || !Object.hasOwn(cache.frontmatter, 'record-studio'))) continue;
       }
       const w = this.#warm.get(f);
-      if (w && f?.stat?.mtime > 0 && typeof f.stat.size === 'number' &&
+      if (w && !w.row._partial && typeof w.row.raw === 'string' &&
+          f?.stat?.mtime > 0 && typeof f.stat.size === 'number' &&
           w.mtime === f.stat.mtime && w.size === f.stat.size &&
           this.#versions.get(f)?.raw === w.row.raw &&
           this.vault.getAbstractFileByPath(f.path) === f) {
@@ -340,7 +422,9 @@ class RecordStore {
     }
     if (cached && target.stat?.mtime > 0 && typeof target.stat.size === 'number') {
       const w = this.#warm.get(target);
-      if (w && w.mtime === target.stat.mtime && w.size === target.stat.size && this.#versions.get(target)?.raw === w.row.raw) {
+      if (w && !w.row._partial && typeof w.row.raw === 'string' &&
+          w.mtime === target.stat.mtime && w.size === target.stat.size &&
+          this.#versions.get(target)?.raw === w.row.raw) {
         this.warnings.delete(path);
         return w.row;
       }
@@ -371,6 +455,7 @@ class RecordStore {
   }
 
   async save(record,check=()=>{}) {
+    if (record?._partial) throw new TypeError('Updating a record requires its storage path and raw snapshot');
     const {path,raw} = record;
     const vault=this.vault, now=new Date().toISOString();
     if (path===undefined && raw===undefined) {

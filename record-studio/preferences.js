@@ -1,4 +1,5 @@
 const {exportPack}=require("./schema");
+const {validPresetOverride}=require("./preset-overrides");
 const {validView,validShelfItem,validShelf}=require("./tabs");
 const {providers}=require("./map-providers");
 const {validTool}=require("./lab-tools");
@@ -29,6 +30,13 @@ function preferences(stored,builtins) {
     if(ids.has(t.id)) invalid();
     ids.add(t.id);
   }
+  if(p.overrides!==undefined){
+    if(!object(p.overrides) || ![Object.prototype,null].includes(Object.getPrototypeOf(p.overrides))) invalid();
+    const builtinMap=new Map((builtins||[]).map(t=>[t.id,t]));
+    for(const key of Reflect.ownKeys(p.overrides)){
+      if(typeof key!=="string" || !builtinMap.has(key) || !validPresetOverride(p.overrides[key],builtinMap.get(key))) invalid();
+    }
+  }
   if(!p.saved.every(validView) || (p.shelf!==undefined && !validShelf(p.shelf))) invalid();
   if(p.layouts!==undefined && (!object(p.layouts) || Object.values(p.layouts).some(v=>!object(v)))) invalid();
   if(p.depths!==undefined && !object(p.depths)) invalid();
@@ -58,6 +66,15 @@ function recoverPreferences(stored,builtins) {
   for(const [key,valid] of Object.entries(collections))p[key]=rows(stored[key],valid).slice(0,100);
   for(const key of ["advanced","legacyCommands","autoReflect"])if(typeof stored[key]==="boolean")p[key]=stored[key];
   if(object(stored.folderForms))p.folderForms=Object.fromEntries(Object.entries(stored.folderForms).filter(([,v])=>typeof v==="string"));
+  if(object(stored.overrides)){
+    const builtinMap=new Map((builtins||[]).map(t=>[t.id,t]));
+    const clean={};
+    for(const [id,ov] of Object.entries(stored.overrides)){
+      const builtin=builtinMap.get(id);
+      if(builtin && validPresetOverride(ov,builtin)) clean[id]=ov;
+    }
+    if(Object.keys(clean).length) p.overrides=clean;
+  }
   if(typeof stored.motion==="string")p.motion=stored.motion;
   const items=rows(stored.shelf?.items,validShelfItem);
   const shelf={items,start:stored.shelf?.start};

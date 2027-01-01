@@ -41,11 +41,27 @@ function actions(anchor) {
 function cleanSnippet(text) {
   return String(text ?? "")
     .replace(/<!--\s*record-studio:fields:start\s*-->[\s\S]*?<!--\s*record-studio:fields:end\s*-->/g, " ")
+    // Strip fenced code blocks including unclosed trailing fences (e.g. ```tasks ...).
+    .replace(/(?:^|\r?\n)[ \t]*(`{3,})[^\n]*(?:\r?\n[\s\S]*?(?:\r?\n[ \t]*\1[ \t]*(?=\r?\n|$)|$)|$)/g, " ")
+    .replace(/(?:^|\r?\n)[ \t]*(~{3,})[^\n]*(?:\r?\n[\s\S]*?(?:\r?\n[ \t]*\1[ \t]*(?=\r?\n|$)|$)|$)/g, " ")
+    // Strip Templater and Mustache expressions including truncated ones.
+    .replace(/<%[\s\S]*?(?:%>|$)/g, " ")
+    .replace(/\{\{[\s\S]*?(?:\}\}|$)/g, " ")
+    // Strip horizontal rules.
+    .replace(/^[ \t]*(?:-[ \t]*){3,}$|^[ \t]*(?:\*[ \t]*){3,}$|^[ \t]*(?:_[ \t]*){3,}$/gm, " ")
+    // Strip blockquotes and heading markers.
+    .replace(/^[ \t]*(?:>[ \t]?)+/gm, "")
+    .replace(/^[ \t]*#{1,6}[ \t]+/gm, "")
+    // Strip bracketed daily section markers and empty checkboxes.
+    .replace(/\[\s*(?:to\s*do|review|idea|day\s*planner)\s*\]/gi, " ")
+    .replace(/^[ \t]*(?:[-*+]|\d+\.)?[ \t]*\[\s\][ \t]*/gm, "")
+    .replace(/\[\s\]/g, " ")
+    .replace(/^[ \t]*(?:[-*+]|\d+\.)[ \t]+/gm, "")
+    // Strip standalone boilerplate daily section heading lines.
+    .replace(/^[ \t]*(?:to\s*do|review|idea|day\s*planner)[ \t]*:?[ \t]*$/gim, " ")
+    // Unwrap links and strip inline formatting markers.
     .replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_, target, alias) => (alias !== undefined ? alias : target.split("/").pop()).trim())
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
-    .replace(/^\s*(?:>\s?)+/gm, "")
-    .replace(/^\s*#{1,6}\s+/gm, "")
-    .replace(/^\s*(?:[-*]|\d+\.)\s+/gm, "")
     .replace(/\*\*|__|~~|\*|`/g, "")
     .replace(/\s+/g, " ")
     .trim();
@@ -54,12 +70,12 @@ const snippetCache = new WeakMap();
 function rowSnippet(row, previewKey) {
   let entry = snippetCache.get(row);
   if (!entry) {
-    entry = { prose: cleanSnippet(sourceBody(row).body), fields: Object.create(null) };
+    const bodyText = typeof row.body === "string" ? sourceBody(row).body : "";
+    entry = { prose: cleanSnippet(bodyText), fields: Object.create(null) };
     snippetCache.set(row, entry);
   }
-  if (entry.prose) return entry.prose.slice(0, 180);
-  if (!previewKey) return "";
-  if (!(previewKey in entry.fields)) entry.fields[previewKey] = cleanSnippet(row.fields[previewKey]);
+  if (!previewKey) return entry.prose.slice(0, 180);
+  if (!(previewKey in entry.fields)) entry.fields[previewKey] = cleanSnippet(row.fields?.[previewKey]);
   return entry.fields[previewKey].slice(0, 180);
 }
 function quickRow(value, filter, p, create) {
@@ -92,39 +108,80 @@ class Library extends ItemView {
   async onOpen() {
     const {contentEl:root,p} = this;
     this.last=this.shortcuts=this.cache=this.catalog=this.nodes=this.rowStyle=this.memo=null;
+    this.lastRows=[];
     root.empty();
     root.addClass("rs-view","rs-library");
     p.views.add(this);
     const hub = root.createDiv("rs-hub");
     const header = strip(hub,"rs-header");
     header.createEl("h2",{text:"기록실"});
-    this.resume = action(header,"file-pen-line","초안 이어 쓰기",()=>p.drafts.length>1?p.recoveryDialog():p.resume(),"초안");
+    const openResume = () => p.drafts.length>1 ? p.recoveryDialog() : p.resume();
+    const openPlanner = () => {
+      const date=dayOf(p,this.filter);
+      if(active(p)) desk(p,date);
+      else agenda(p,date);
+    };
+    // Keep detached refs so external callers reading planner/resume remain safe.
+    const doc = root.ownerDocument || document;
+    this.resume = doc.createElement("button");
+    this.resume.type = "button";
+    this.resume.onclick = openResume;
+    this.planner = doc.createElement("button");
+    this.planner.type = "button";
+    this.planner.dataset.connected = String(!!active(p));
+    this.planner.onclick = openPlanner;
     const tools=action(header,"panel-top-open","바로가기와 보기 조건",()=>{
       tools.ariaExpanded=String(hub.classList.toggle("rs-show-tools"));
     });
     tools.addClass("rs-toggle-tools");
     tools.ariaExpanded="false";
-    this.planner=action(header,"calendar-clock","일정과 기록",()=>{
-      const date=dayOf(p,this.filter);
-      if(active(p)) desk(p,date);
-      else agenda(p,date);
-    },"달력");
-    this.planner.addClass("rs-planner-open");
-    action(header,"bell","생활과 알림",()=>p.openReminders());
     action(header,"folder-search","연결 탐색기",()=>p.openExplorer());
-    action(header,"book-open","사용법과 양식 문법 가이드",()=>new Guide(p).open());
     action(header,"sliders-horizontal","양식 관리",()=>new Manager(p).open(),"양식 관리").addClass("rs-manage");
-    action(header,"file-plus-2","새 양식 노트 만들기",()=>p.createFormNote());
+    this.toolsBtn=action(header,"blocks","도구",e=>this.toolsMenu(e.currentTarget),"도구");
+    this.toolsBtn.addClass("rs-tools-btn");
+    this.toolsBtn.setAttribute("aria-haspopup","menu");
     this.newRecord=action(header,"plus","양식을 골라 기록",()=>{
       if(this.create)p.edit(quickRow("",this.filter,p,this.create));
       else p.pick(this.filter.collection,this.filter);
     },"새 기록");
     this.newRecord.addClass("mod-cta");
-    const captureLine = strip(hub,"rs-capture");
+    const captureWrap = hub.createDiv("rs-capture-wrap");
+    this.captureWrap = captureWrap;
+    const captureLine = strip(captureWrap,"rs-capture");
     setIcon(captureLine.createSpan(),"pen-line");
     this.quick = captureLine.createEl("input",{attr:{type:"text",placeholder:"한 줄 메모 또는 링크", "aria-label":"한 줄 기록"}});
     this.quickId=id();
+    this.captureInteracted = false;
+    const syncCaptureActive = () => {
+      if (!this.captureWrap || !this.quick) return;
+      const focused = this.captureWrap.contains(this.captureWrap.ownerDocument?.activeElement);
+      this.captureWrap.classList.toggle("rs-capture-active", (this.captureInteracted && focused) || !!this.quick.value.trim());
+    };
+    this.syncCaptureActive = syncCaptureActive;
+    const armCapture = () => {
+      this.captureInteracted = true;
+      clearTimeout(this.captureBlurTimer);
+      this.captureBlurTimer = null;
+      syncCaptureActive();
+    };
+    captureWrap.addEventListener("pointerdown", armCapture);
+    captureWrap.addEventListener("keydown", armCapture);
+    captureWrap.addEventListener("focusin", () => {
+      if (!this.captureInteracted) return;
+      clearTimeout(this.captureBlurTimer);
+      this.captureBlurTimer = null;
+      captureWrap.classList.add("rs-capture-active");
+    });
+    captureWrap.addEventListener("focusout", () => {
+      clearTimeout(this.captureBlurTimer);
+      this.captureBlurTimer = setTimeout(() => {
+        this.captureBlurTimer = null;
+        if (this.captureWrap?.isConnected) syncCaptureActive();
+      }, 160);
+    });
     this.quick.oninput=()=>{
+      this.captureInteracted = true;
+      syncCaptureActive();
       if(!this.quick.value.trim()) this.clearQuick(false);
       else this.quickTimer ||= setTimeout(()=>this.checkpoint(),300);
     };
@@ -140,7 +197,7 @@ class Library extends ItemView {
       if (e.ctrlKey || e.metaKey) expand(false);
       else this.saveQuick();
     };
-    this.recent = strip(hub,"rs-recent");
+    this.recent = strip(captureWrap,"rs-recent");
     this.bookmarks = strip(hub,"rs-recent rs-bookmarks");
     this.shelf=new Shelf(this,strip(hub,"rs-tabs"),actions);
     this.browse=new Browse(this,hub);
@@ -205,6 +262,7 @@ class Library extends ItemView {
     this.quickTimer=null;
     this.p.recovery.drop(this.quickId);
     if(reset) this.quick.value="";
+    this.syncCaptureActive?.();
   }
   checkpoint() {
     const row=this.quickDraft();
@@ -220,6 +278,7 @@ class Library extends ItemView {
     if(take) {
       this.quick.value="";
       this.quickId=id();
+      this.syncCaptureActive?.();
     }
     return row;
   }
@@ -231,6 +290,8 @@ class Library extends ItemView {
   }
   async onClose() {
     this.cancelQueryFrame();
+    clearTimeout(this.captureBlurTimer);
+    this.captureBlurTimer = null;
     const row=this.checkpoint();
     if(row && !this.quick.disabled) this.p.drafts.push({...row,draftAt:Date.now()});
     this.shelf.observer.disconnect();
@@ -274,6 +335,38 @@ class Library extends ItemView {
   warningMenu(anchor) {
     const {show,add}=actions(anchor);
     for(const path of this.p.store.warnings) add("file-text",path,()=>this.p.openNote(path));
+    show();
+  }
+  toolsMenu(anchor) {
+    const {p,filter}=this;
+    const rows=this.lastRows||[];
+    const {menu,add,show}=actions(anchor);
+    const addOpt=(icon,label,run,disabled=false)=>menu.addItem(i=>{
+      i.setIcon(icon).setTitle(label).onClick(run);
+      if(disabled) i.setDisabled(true);
+    });
+    addOpt("calendar-clock","일정과 기록(달력)",()=>{
+      const date=dayOf(p,filter);
+      if(active(p)) desk(p,date);
+      else agenda(p,date);
+    });
+    addOpt("bell","생활과 알림",()=>p.openReminders());
+    menu.addSeparator();
+    addOpt("panels-top-left","분야 작업대",()=>require("./lab-view").openLab(p,rows),!rows.length);
+    addOpt("blocks","분야 도구 모음",()=>require("./lab-tool-view").openTools(p,rows,filter.type));
+    addOpt("chart-column","통계",()=>p.openStats({...require("./stats").initial(),
+      types:filter.type?[filter.type]:[],paths:rows.length===p.rows.length&&!filter.type&&!filter.query?[]:rows.map(r=>r.path)}),!rows.length);
+    menu.addSeparator();
+    addOpt("book-open","사용법과 양식 문법 가이드",()=>new Guide(p).open());
+    addOpt("file-plus-2","새 양식 노트 만들기",()=>p.createFormNote());
+    addOpt("file-pen-line","초안 이어 쓰기",()=>p.drafts.length>1?p.recoveryDialog():p.resume(),!p.draft);
+    menu.addSeparator();
+    addOpt("copy","결과 Markdown 복사",async()=>{
+      try {
+        await navigator.clipboard.writeText(digest(rows,id=>p.kind(id)));
+        new Notice(rows.length===1?"1개 기록을 복사했습니다.":rows.length+"개 기록을 복사했습니다.");
+      } catch { new Notice("클립보드에 접근할 수 없습니다."); }
+    },!rows.length);
     show();
   }
   savedMenu(anchor) {
@@ -349,9 +442,11 @@ class Library extends ItemView {
     const offset=this.table && this.scrolled && !reset ? results.scrollTop : 0;
     this.warning.hidden=!p.store.warnings.size;
     this.warningText.textContent="목록 제외 "+p.store.warnings.size+"건 · 원문 확인";
-    this.resume.hidden = !p.draft;
-    this.planner.dataset.connected=String(!!active(p));
-    this.resume.ariaLabel = this.resume.title = (p.drafts.length>1?"복구함":"초안 이어 쓰기")+" · "+p.drafts.length+"개";
+    if (this.resume) {
+      this.resume.hidden = !p.draft;
+      this.resume.ariaLabel = this.resume.title = (p.drafts.length>1?"복구함":"초안 이어 쓰기")+" · "+p.drafts.length+"개";
+    }
+    if (this.planner) this.planner.dataset.connected=String(!!active(p));
     if (this.catalog !== p.types) {
       this.catalog = p.types;
       this.types.empty();
@@ -401,6 +496,7 @@ class Library extends ItemView {
       this.memo={data:p.rows,catalog:p.types,date,queries:new Map(),issues:p.rows.some(r=>r.sourceIssue)};
     }
     const rows=this.browse.draw(cached(this.memo.queries,key,()=>refine(search(p.rows,filter,p.byId,date),this.rules,p.byId.get(filter.type))));
+    this.lastRows=rows;
     this.info.empty();
     if(p.settingsBlocked) this.info.createSpan({cls:"rs-issue",text:"설정 복구 필요 · 읽기 전용"});
     if(p.failed) action(this.info,"refresh-cw","기록 다시 읽기",()=>p.reload(),"다시 읽기");
@@ -412,19 +508,9 @@ class Library extends ItemView {
     if (context) this.info.createSpan({cls:"rs-context",text:context,attr:{title:context}});
     if (rows.length && filter.scope==="review")
       action(this.info,"play","복습 시작",()=>new Review(p,rows).open(),"복습 시작");
-    if(rows.length)action(this.info,"panels-top-left","검색 결과로 분야 작업대 열기",()=>require("./lab-view").openLab(p,rows),"작업대").addClass("rs-lab-open");
-    action(this.info,"blocks","분야 도구 모음",()=>require("./lab-tool-view").openTools(p,rows,filter.type),"도구");
-    action(this.info,"chart-column","통계 열기",()=>p.openStats({...require("./stats").initial(),
-      types:filter.type?[filter.type]:[],paths:rows.length===p.rows.length&&!filter.type&&!filter.query?[]:rows.map(r=>r.path)}),"통계").disabled=!rows.length;
-    if(rows.some(r=>r.fields.$steps))action(this.info,"chart-no-axes-combined","검색 결과로 세부 비교",()=>{
+    if(rows.some(r=>r.fields?.$steps))action(this.info,"chart-no-axes-combined","검색 결과로 세부 비교",()=>{
       p.openInsights({mode:"compare",period:"all",type:filter.type||undefined,scope:rows.map(r=>r.path)});
     },"세부 비교").addClass("rs-compare-open");
-    if (rows.length) action(this.info,"copy","검색 결과 전체를 Markdown으로 복사",async()=>{
-      try {
-        await navigator.clipboard.writeText(digest(rows,id=>p.kind(id)));
-        new Notice(rows.length===1?"1개 기록을 복사했습니다.":rows.length+"개 기록을 복사했습니다.");
-      } catch { new Notice("클립보드에 접근할 수 없습니다."); }
-    });
     if (filter.type || filter.query || filter.scope!=="all" || context || caption(filter) || filter.chronological)
       action(this.info,"x","조건 지우기",()=>this.change(initialFilter()),"초기화");
     this.mode.ariaPressed = String(!!this.table);
@@ -532,25 +618,31 @@ class Library extends ItemView {
   tableRow(body,row,fields,added) {
     const tr = body.createEl("tr");
     tr.dataset.recordPath=row.path;
-    action(tr.createEl("td"),"file-pen-line",row.title,e=>this.openRow(row,e.currentTarget),row.title);
-    const c=contextOf(row,this.p.kind(row.type)), pairs=new Map(extras(row.fields)||[]);
-    for (const value of [this.p.kind(row.type).name,...fields.map(f=>row.fields[f.key]),...added.map(key=>pairs.get(key)),[c.when,c.time].filter(Boolean).join(" "),c.where,row.tags.join(", "),row.review,localDay(0,row.updated)])
+    const title = row.title || "";
+    const rowFields = row.fields || {};
+    const tagsList = row.tags || [];
+    action(tr.createEl("td"),"file-pen-line",title,e=>this.openRow(row,e.currentTarget),title);
+    const c=contextOf(row,this.p.kind(row.type)), pairs=new Map(extras(rowFields)||[]);
+    for (const value of [this.p.kind(row.type).name,...fields.map(f=>rowFields[f.key]),...added.map(key=>pairs.get(key)),[c.when,c.time].filter(Boolean).join(" "),c.where,tagsList.join(", "),row.review,row.updated?localDay(0,row.updated):""])
       tr.createEl("td",{text:value || "",attr:{title:value || ""}});
     return tr;
   }
   drawRow(row) {
     const {p} = this;
     const type = p.kind(row.type);
+    const title = row.title || "";
+    const rowFields = row.fields || {};
+    const tagsList = row.tags || [];
     const line = this.results.createDiv("rs-row");
     line.dataset.recordPath=row.path;
     line.style.setProperty("--ink",type.color);
-    const main = line.createEl("button",{cls:"rs-open",attr:{type:"button","aria-label":row.title+" · "+type.name}});
+    const main = line.createEl("button",{cls:"rs-open",attr:{type:"button","aria-label":title+" · "+type.name}});
     main.onclick = ()=>this.openRow(row,main);
     const meta = main.createSpan("rs-line rs-meta");
     badge(meta,type);
-    const status = type.fields.find(f=>!f.hidden && f.type==="select" && row.fields[f.key]);
+    const status = type.fields.find(f=>!f.hidden && f.type==="select" && rowFields[f.key]);
     if (row.sourceIssue) meta.createSpan({cls:"rs-issue",text:row.sourceIssue});
-    if (status) meta.createSpan({text:row.fields[status.key]});
+    if (status) meta.createSpan({text:rowFields[status.key]});
     if (row.review) meta.createSpan({cls:due(row)?"rs-due":"",text:"복습 "+row.review.slice(5)});
     const dir = row.path?.includes("/") ? row.path.slice(0, row.path.lastIndexOf("/")) : "";
     if (dir && dir !== FOLDER) {
@@ -558,24 +650,29 @@ class Library extends ItemView {
       meta.createSpan({cls:"rs-folder-crumb",text:folderLabel,attr:{title:dir}});
     }
     const copy=main.createSpan("rs-copy");
-    copy.createEl("strong",{text:row.title});
+    copy.createEl("strong",{text:title});
     const {when,time,where}=contextOf(row,type);
-    const facts=[!this.filter.chronological && when,time || (this.filter.chronological && when && "종일"),where && where!==this.filter.where && where.replaceAll("/"," › ")].filter(Boolean);
+    const showWhen = !this.filter.chronological && when && title.trim() !== when;
+    const facts=[showWhen && when,time || (this.filter.chronological && when && "종일"),where && where!==this.filter.where && where.replaceAll("/"," › ")].filter(Boolean);
     if (facts.length) copy.createSpan({cls:"rs-facts",text:facts.join("  ·  ")});
-    const values=(extras(row.fields)||[]).filter(([,value])=>value);
+    const values=(extras(rowFields)||[]).filter(([,value])=>value);
     if(values.length) copy.createSpan({cls:"rs-snippet",text:values.map(([k,v])=>k+" "+v).join(" · ")});
     let snippet = rowSnippet(row);
+    if (!snippet && rowFields.moment) snippet = rowSnippet(row, "moment");
     if (!snippet) {
-      const preview = type.fields.find(f=>!f.hidden && f!==status && row.fields[f.key]);
-      if (preview) snippet = rowSnippet(row, preview.key);
+      for (const f of type.fields) {
+        if (f.hidden || f === status || (f.type !== "text" && f.type !== "long") || !rowFields[f.key]) continue;
+        snippet = rowSnippet(row, f.key);
+        if (snippet) break;
+      }
     }
     if (snippet) copy.createSpan({cls:"rs-snippet",text:snippet});
-    const words=new Set(row.title.split(/\s+/));
-    const tags=row.tags.map(x=>"#"+x).filter(tag=>!words.has(tag));
+    const words=new Set(title.split(/\s+/));
+    const tags=tagsList.map(x=>"#"+x).filter(tag=>!words.has(tag));
     if(tags.length) copy.createSpan({cls:"rs-tags",text:tags.join("  ")});
     main.setAttribute("aria-description",[...meta.children,...copy.children].filter(node=>!node.matches(".rs-kind,strong")).map(node=>node.textContent).join(" · "));
     const side = strip(line,"rs-side");
-    if (!this.filter.chronological) side.createSpan({text:localDay(0,row.updated).slice(5),attr:{title:"수정일"}});
+    if (!this.filter.chronological && row.updated) side.createSpan({text:localDay(0,row.updated).slice(5),attr:{title:"수정일"}});
     action(side,"sliders-horizontal","빠른 모달 편집",()=>{
       const restore=this.returnTarget(main);
       p.edit(row).restoreFocus=restore;
@@ -590,7 +687,7 @@ class Library extends ItemView {
       finally {star.ariaBusy="false";}
     });
     star.addClass("rs-star");
-    star.ariaPressed = String(row.starred);
+    star.ariaPressed = String(!!row.starred);
     action(side,"ellipsis","기록 메뉴",e=>this.menu(row,e.currentTarget));
     line.oncontextmenu = e=>{e.preventDefault();this.menu(row,e);};
     return line;

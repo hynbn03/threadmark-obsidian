@@ -9,7 +9,7 @@ const engine=buildSync({
 }).outputFiles[0].contents;
 const atlas=packAtlas(require("world-atlas/countries-50m.json"));
 const edition=process.env.THREADMARK_SUITE ? require("../suite/edition.cjs")("studio") : null;
-const sourceCSS=["../src/clock-field.css","studio.css","doc-sheet.css","explorer.css","planner.css","atlas.css","stats.css","sheet.css","block.css","insight.css"].map(
+const sourceCSS=["../src/clock-field.css","studio.css","builder.css","doc-sheet.css","explorer.css","planner.css","atlas.css","stats.css","sheet.css","block.css","insight.css"].map(
   file=>fs.readFileSync(path.join(__dirname,file),"utf8")
 ).join("\n");
 fs.writeFileSync(edition?.output("styles.css") || path.join(__dirname,"styles.css"),

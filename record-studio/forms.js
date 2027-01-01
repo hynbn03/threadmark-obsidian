@@ -288,15 +288,17 @@ class Edit extends Modal {
         group=box.createDiv("rs-grid");
         boxes.push({box,section,defs,previewEl,defaultPreview});
       }
+      let run=[];
+      const flushRun=()=>{
+        if(run.length%2===1) run[run.length-1].addClass("rs-full");
+        run=[];
+      };
       for(let i=0; i<defs.length; i++) {
         const def=defs[i];
         const el=wellness.isDose(type.id)&&["actual","scheduled"].includes(def.key)
           ?clockField(group,def.label,row.fields[def.key],this):field(group,def,row.fields[def.key]);
-        if (def.type!=="long") {
-          const prevLong = i===0 || defs[i-1].type==="long";
-          const nextLong = i===defs.length-1 || defs[i+1].type==="long";
-          if (prevLong && nextLong) el.parentElement.addClass("rs-full");
-        }
+        if (def.type==="long") flushRun();
+        else run.push(el.parentElement);
         if (def.type==="date") {
           const syncEmpty=()=>el.classList.toggle("rs-date-empty",!el.value);
           syncEmpty();
@@ -306,6 +308,7 @@ class Edit extends Modal {
         this.inputs.push([def.key,el]);
         if(def.type==="text"&&el.tagName==="INPUT"&&(!wellness.isDose(type.id)||def.key==="medicine")) suggestFields.push([def.key,el]);
       }
+      flushRun();
     }
     const inputs=this.inputs;
     const refreshTierPreviews=()=>{

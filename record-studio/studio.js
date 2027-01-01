@@ -1,12 +1,126 @@
-const { Modal, Notice } = require("obsidian");
+const { Modal, Notice, setIcon } = require("obsidian");
 const { strip, action, badge, field, footer, choice, motionModes } = require("./ui");
 const { matches } = require("./model");
 const { saveType, exportPack, importPack } = require("./schema");
+const { savePresetOverride } = require("./preset-overrides");
 
 const kinds = { text:"텍스트",long:"본문",date:"날짜",number:"숫자",url:"링크",select:"선택" };
+const tierChoices = { "":"기본", deep:"심화", expert:"전문가" };
+const paletteColors = [
+  ["청록","#36ac97"],
+  ["파랑","#366BC1"],
+  ["하늘","#287BA6"],
+  ["초록","#31825C"],
+  ["황금","#D79220"],
+  ["주황","#C05736"],
+  ["빨강","#CB5052"],
+  ["분홍","#BA4B7B"],
+  ["보라","#7A59B2"],
+  ["슬레이트","#657483"]
+];
+const iconChoices = [
+  ["notebook-pen","노트"],
+  ["sticky-note","메모"],
+  ["bookmark","북마크"],
+  ["book-open","독서"],
+  ["graduation-cap","학습"],
+  ["archive","아카이브"],
+  ["briefcase","업무"],
+  ["clipboard-list","체크리스트"],
+  ["file-text","문서"],
+  ["feather","글쓰기"],
+  ["map-pin","장소"],
+  ["utensils","음식"],
+  ["heart","취향"],
+  ["layers","모음"],
+  ["database","데이터"],
+  ["search","조사"]
+];
+const starters = [
+  {
+    id:"blank",
+    label:"빈 양식",
+    desc:"기본 항목 1개로 시작",
+    icon:"notebook-pen",
+    color:"#36ac97",
+    defaultName:"",
+    review:false,
+    fields:[{}]
+  },
+  {
+    id:"journal",
+    label:"일지형",
+    desc:"날짜·기분·장면·돌아보기",
+    icon:"sticky-note",
+    color:"#D79220",
+    defaultName:"일지",
+    review:false,
+    fields:[
+      {label:"기록일",type:"date",default:"today"},
+      {label:"기분",type:"select",options:["좋음","평온","피곤","복잡"],default:"평온"},
+      {label:"장면",type:"text",placeholder:"오늘 기억에 남는 순간"},
+      {label:"돌아보기",type:"long",placeholder:"생각과 감정을 적어 보세요"}
+    ]
+  },
+  {
+    id:"collect",
+    label:"수집·정리형",
+    desc:"링크·출처·요약·태그",
+    icon:"bookmark",
+    color:"#287BA6",
+    defaultName:"자료 수집",
+    review:false,
+    fields:[
+      {label:"링크",type:"url",placeholder:"https://"},
+      {label:"출처",type:"text",placeholder:"사이트·책·발표자"},
+      {label:"요약",type:"long",placeholder:"핵심 내용 정리"},
+      {label:"분류 태그",type:"text",placeholder:"예: 디자인, 참고"}
+    ]
+  },
+  {
+    id:"study",
+    label:"학습·복습형",
+    desc:"주제·질문·핵심·복습일",
+    icon:"graduation-cap",
+    color:"#366BC1",
+    defaultName:"학습 복습",
+    review:true,
+    fields:[
+      {label:"주제",type:"text",placeholder:"예: 3장 핵심 원리"},
+      {label:"질문",type:"long",placeholder:"다시 확인할 질문"},
+      {label:"핵심 정리",type:"long",placeholder:"내 말로 요약한 핵심"},
+      {label:"복습일",type:"date",default:"today"}
+    ]
+  }
+];
+const starterNames = new Set(starters.map(s=>s.defaultName).filter(Boolean));
+
+function getBuiltin(p, id) {
+  return p.builtinById?.get?.(id) || p.builtinById?.[id] || p.builtins?.find?.(b=>b.id===id) || null;
+}
+function hasPresetOverride(p, id) {
+  return Object.hasOwn(p.prefs?.overrides || {}, id);
+}
+function confirmModal(app, title, body, run) {
+  const box = new Modal(app);
+  box.modalEl.addClass("rs-dialog");
+  box.setTitle(title);
+  box.contentEl.createEl("p",{text:body});
+  const line = strip(box.contentEl,"modal-button-container");
+  action(line,"x","취소",()=>box.close(),"취소");
+  action(line,"check","확인",()=>{box.close(); void run();},"확인").addClass("mod-warning");
+  box.open();
+}
 function choose(parent,label,items,value) {
   const select = field(parent,{label,type:"select",options:items},value);
   select.firstElementChild.remove();
+  return select;
+}
+function chooseMap(parent,label,items,value) {
+  const wrap = parent.createEl("label",{cls:"rs-field"});
+  wrap.createSpan({text:label});
+  const select = choice(wrap,label,items,value);
+  select.removeClass("dropdown");
   return select;
 }
 function check(parent,caption,checked) {
@@ -207,8 +321,16 @@ class Manager extends StudioModal {
   draw() {
     const {p,group,list} = this;
     const selected = group.value;
+    const hasOverrides = Object.keys(p.prefs?.overrides || {}).length > 0;
     group.empty();
-    for (const [key,label] of [["","모든 분야"],["*","고정"],["+","내 양식"],...[...new Set(p.types.map(t=>t.group))].map(g=>["g"+g,g])])
+    const options = [
+      ["","모든 분야"],
+      ["*","고정"],
+      ["+","내 양식"],
+      ...(hasOverrides ? [["~","수정된 프리셋"]] : []),
+      ...[...new Set(p.types.map(t=>t.group))].map(g=>["g"+g,g])
+    ];
+    for (const [key,label] of options)
       group.createEl("option",{value:key,text:label});
     group.value = selected;
     if (group.selectedIndex<0) group.selectedIndex = 0;
@@ -217,14 +339,17 @@ class Manager extends StudioModal {
     list.empty();
     for (const t of p.types) {
       const own = p.prefs.custom.includes(t);
+      const modified = !own && hasPresetOverride(p,t.id);
       const pinned = p.prefs.pins.includes(t.id);
       const labels = t.fields.filter(f=>!f.hidden).map(f=>f.label);
       const fields = labels.join(" · ");
-      if (group.value && !(group.value==="+" && own) && !(group.value==="*" && pinned) && group.value!=="g"+t.group) continue;
+      if (group.value && !(group.value==="+" && own) && !(group.value==="*" && pinned) && !(group.value==="~" && modified) && group.value!=="g"+t.group) continue;
       if (!matches(t.name+" "+t.group+" "+fields,this.input.value.trim())) continue;
       const line = strip(list,"rs-entry");
       const info = line.createDiv();
-      badge(info,t);
+      const head = info.createDiv("rs-entry-head");
+      badge(head,t);
+      if (modified) head.createSpan({cls:"rs-preset-mod",text:"수정됨"});
       const caption=info.createEl("small",{text:[t.group,"항목 "+labels.length+"개"].filter(Boolean).join(" · "),attr:{title:fields}});
       const query=this.input.value.trim();
       const hits=query ? labels.filter(label=>matches(label,query)) : [];
@@ -233,10 +358,28 @@ class Manager extends StudioModal {
       const pin = action(line,"pin",t.name+" 고정",()=>p.updateFromControl(({pins})=>({pins:pins.includes(t.id) ? pins.filter(id=>id!==t.id) : [t.id,...pins]})));
       pin.ariaPressed = String(pinned);
       action(line,"sliders-horizontal",t.name+" 표시 설정",()=>new DepthProfile(p,t).open());
-      action(line,"copy-plus","복제해 새 양식 만들기",()=>new Builder(p,t,true).open());
+      action(line,"copy-plus","복제해 새 양식 만들기",()=>new Builder(p,t,true,false).open());
+      action(line,"pencil","양식 편집",()=>new Builder(p,t,false,!own).open());
       if (own) {
-        action(line,"pencil","양식 편집",()=>new Builder(p,t).open());
         action(line,"download","양식 내보내기",()=>new Pack(p,[t]).open());
+      } else if (modified) {
+        action(line,"rotate-ccw","원래대로 초기화",()=>confirmModal(
+          this.app,
+          "‘"+t.name+"’ 프리셋을 초기화할까요?",
+          "수정된 프리셋 설정을 지우고 기본 양식으로 되돌립니다. 기존 기록 파일은 유지됩니다.",
+          async()=>{
+            const ok = await p.updateFromControl(prefs=>{
+              const overrides = {...(prefs.overrides || {})};
+              delete overrides[t.id];
+              return {overrides};
+            });
+            if (ok) {
+              p.docSheet?.refreshAll?.();
+              this.draw();
+              new Notice("프리셋을 기본값으로 초기화했습니다.");
+            }
+          }
+        ));
       }
     }
     if (!list.childElementCount) list.createDiv({cls:"rs-count",text:"해당하는 양식이 없습니다."});
@@ -245,18 +388,86 @@ class Manager extends StudioModal {
 }
 
 class Builder extends StudioModal {
-  constructor(p,source,copy=false) {
+  constructor(p,source,copy=false,isPreset=false) {
     super(p);
     this.source = source;
-    this.copy = copy;
+    this.copy = Boolean(copy);
+    this.isPreset = Boolean(isPreset && !copy && source);
   }
   onOpen() {
-    const {p,contentEl:root,source:t,copy} = this;
-    const previous = copy ? null : t;
-    this.setTitle(previous ? "양식 편집" : "내 양식 만들기");
+    const {p,contentEl:root,source:t,copy,isPreset} = this;
+    this.modalEl.addClass("rs-builder-modal");
+    const builtin = isPreset ? getBuiltin(p,t.id) : null;
+    const builtinKeys = new Set(builtin?.fields.map(f=>f.key) || []);
+    const previous = (copy || isPreset) ? null : t;
+    this.setTitle(isPreset ? "프리셋 편집" : previous ? "양식 편집" : "내 양식 만들기");
+
+    let selectedColor = t?.color || "#36ac97";
+    let selectedIcon = t?.icon || "notebook-pen";
+    let activeStarter = !t ? "blank" : "";
+
+    let starterButtons = new Map();
+    if (!t) {
+      const starterWrap = root.createDiv("rs-starter-wrap");
+      starterWrap.createSpan({cls:"rs-section-label",text:"빠른 시작 템플릿"});
+      const starterGrid = starterWrap.createDiv("rs-starters");
+      for (const s of starters) {
+        const card = starterGrid.createEl("button",{cls:"rs-starter-card",attr:{type:"button"}});
+        card.style.setProperty("--ink",s.color);
+        const iconEl = card.createSpan({cls:"rs-starter-icon"});
+        setIcon(iconEl,s.icon);
+        const textWrap = card.createDiv("rs-starter-copy");
+        textWrap.createEl("strong",{text:s.label});
+        textWrap.createSpan({text:s.desc});
+        card.ariaPressed = String(s.id===activeStarter);
+        card.onclick = () => applyStarter(s);
+        starterButtons.set(s.id,card);
+      }
+    }
+
     const head = root.createDiv("rs-grid");
     const name = field(head,{label:"양식 이름",placeholder:"예: 전시 기록"},t ? t.name+(copy?" 사본":"") : "");
     const group = field(head,{label:"분야",placeholder:"내 양식"},t?.group || "내 양식");
+
+    const appearance = root.createDiv("rs-appearance");
+    const previewBar = strip(appearance,"rs-appearance-head");
+    previewBar.createSpan({cls:"rs-section-label",text:"모양"});
+    const preview = previewBar.createDiv("rs-badge-preview");
+    const swatchRow = appearance.createDiv("rs-swatches");
+    const swatchButtons = new Map();
+    for (const [label,hex] of paletteColors) {
+      const btn = swatchRow.createEl("button",{
+        cls:"rs-swatch",
+        attr:{type:"button",title:label,"aria-label":"색상 · "+label}
+      });
+      btn.style.setProperty("--swatch",hex);
+      btn.onclick = () => { selectedColor = hex; paintAppearance(); };
+      swatchButtons.set(hex.toLowerCase(),btn);
+    }
+    const iconGrid = appearance.createDiv("rs-icons-grid");
+    const iconButtons = new Map();
+    for (const [iconId,label] of iconChoices) {
+      const btn = iconGrid.createEl("button",{
+        cls:"rs-icon-choice",
+        attr:{type:"button",title:label,"aria-label":"아이콘 · "+label}
+      });
+      setIcon(btn,iconId);
+      btn.onclick = () => { selectedIcon = iconId; paintAppearance(); };
+      iconButtons.set(iconId,btn);
+    }
+    const paintAppearance = () => {
+      preview.empty();
+      preview.style.setProperty("--ink",selectedColor);
+      const glyphEl = preview.createSpan({cls:"rs-badge-preview-icon"});
+      setIcon(glyphEl,selectedIcon);
+      preview.createSpan({text:name.value.trim() || builtin?.name || "새 양식"});
+      const normalizedColor = selectedColor.toLowerCase();
+      for (const [hex,btn] of swatchButtons) btn.ariaPressed = String(hex===normalizedColor);
+      for (const [iconId,btn] of iconButtons) btn.ariaPressed = String(iconId===selectedIcon);
+    };
+    name.oninput = paintAppearance;
+    paintAppearance();
+
     guide(root,"항목 작성법과 문법",[
       "선택 항목은 선택지 칸에 쉼표(,)로 구분해 입력하고, 기본값은 선택지 중 하나와 일치해야 합니다.",
       "날짜 기본값은 today(작성일 자동 입력) 또는 YYYY-MM-DD, 숫자는 숫자만 입력합니다.",
@@ -284,26 +495,73 @@ class Builder extends StudioModal {
     let next = 0;
     const add = (def={})=>{
       const box = rows.createDiv("rs-builder-row");
+      const isBuiltinField = Boolean(isPreset && def.key && builtinKeys.has(def.key));
+      const lockType = Boolean(def.key && (isPreset ? true : Boolean(previous)));
+      const canOnlyHide = Boolean(def.key && (isPreset ? builtinKeys.has(def.key) : Boolean(previous)));
+
+      const topBar = strip(box,"rs-builder-row-top");
+      const flags = topBar.createDiv("rs-builder-flags");
+      if (isBuiltinField) flags.createSpan({cls:"rs-field-tag",text:"기본 항목"});
+      if (lockType) flags.createSpan({cls:"rs-field-tag",text:"유형 고정"});
+      const hiddenTag = flags.createSpan({cls:"rs-field-tag is-hidden",text:"숨김"});
+      const buttons = strip(topBar,"rs-builder-actions");
+
       const title = field(box,{label:"항목",placeholder:"예: 전시관"},def.label);
       const kind = choose(box,"입력 방식",Object.values(kinds),kinds[def.type] || "텍스트");
-      kind.disabled = Boolean(previous && def.key);
-      const buttons = strip(box);
+      kind.disabled = lockType;
+      if (lockType) kind.title = "기존 기록 보호를 위해 입력 방식은 고정됩니다.";
+      const tier = chooseMap(box,"표시 단계",tierChoices,def.tier || "");
+      const placeholder = field(box,{label:"안내문",placeholder:"입력 칸에 표시할 안내 문구"},def.placeholder || "");
+      placeholder.parentElement.addClass("rs-field-placeholder");
       const options = field(box,{label:"선택지",placeholder:"예정, 관람, 재방문"},def.options?.join(", "));
+      options.parentElement.addClass("rs-field-options");
       const initial = field(box,{label:"기본값"},def.default);
-      const item = {box,title,kind,def,options,initial,id:"row"+(++next),hidden:!!def.hidden};
+
+      const item = {box,title,kind,tier,placeholder,def,options,initial,id:"row"+(++next),hidden:!!def.hidden};
       controls.set(box,item);
+
+      action(buttons,"copy","항목 복제",()=>{
+        const copyType = Object.keys(kinds).find(k=>kinds[k]===kind.value) || "text";
+        const copyDef = {
+          label:(title.value.trim() || "새 항목")+" 사본",
+          type:copyType,
+          placeholder:placeholder.value || undefined,
+          default:initial.value || undefined,
+          tier:tier.value || undefined,
+          hidden:false
+        };
+        if (copyType==="select") {
+          copyDef.options = options.value.split(",").map(s=>s.trim()).filter(Boolean);
+        }
+        const dupTitle = add(copyDef);
+        const dupBox = dupTitle.closest(".rs-builder-row");
+        if (dupBox && box.nextElementSibling!==dupBox) rows.insertBefore(dupBox,box.nextElementSibling);
+        refresh();
+        dupTitle.focus();
+        dupTitle.select?.();
+      });
       item.up = action(buttons,"arrow-up","위로",()=>{rows.insertBefore(box,box.previousElementSibling);refresh();});
       item.down = action(buttons,"arrow-down","아래로",()=>{rows.insertBefore(box.nextElementSibling,box);refresh();});
-      const hide = previous && def.key;
-      const toggle = action(buttons,hide?"eye-off":"trash-2",hide?"항목 숨김 전환":"항목 삭제",()=>{
-        if (hide) { item.hidden=!item.hidden; paint(); }
+      const toggle = action(buttons,canOnlyHide?(item.hidden?"eye-off":"eye"):"trash-2",canOnlyHide?"항목 숨김 전환":"항목 삭제",()=>{
+        if (canOnlyHide) { item.hidden=!item.hidden; paint(); }
         else { box.remove(); controls.delete(box); refresh(); }
       });
       const paint = ()=>{
         toggle.ariaPressed = String(item.hidden);
+        if (canOnlyHide) {
+          const iconSpan = toggle.firstElementChild;
+          if (iconSpan) {
+            iconSpan.empty();
+            setIcon(iconSpan,item.hidden ? "eye-off" : "eye");
+          }
+          toggle.title = toggle.ariaLabel = item.hidden ? "숨긴 항목 다시 표시" : "항목 숨김 전환";
+        }
+        hiddenTag.hidden = !item.hidden;
         box.classList.toggle("rs-hidden-field",item.hidden);
         options.parentElement.hidden = kind.value !== "선택" || item.hidden;
         initial.parentElement.hidden = item.hidden;
+        placeholder.parentElement.hidden = item.hidden;
+        tier.parentElement.hidden = item.hidden;
         initial.placeholder = kind.value==="날짜"?"today 또는 YYYY-MM-DD":"비워 두기";
         refresh();
       };
@@ -313,30 +571,89 @@ class Builder extends StudioModal {
       if (t?.promptKey && t.promptKey===def.key) prompt.value=item.id;
       return title;
     };
+
+    const applyStarter = starter => {
+      activeStarter = starter.id;
+      for (const [id,btn] of starterButtons) btn.ariaPressed = String(id===activeStarter);
+      selectedColor = starter.color;
+      selectedIcon = starter.icon;
+      const currentName = name.value.trim();
+      if (!currentName || starterNames.has(currentName)) name.value = starter.defaultName;
+      review.checked = Boolean(starter.review);
+      prompt.hidden = !review.checked;
+      rows.empty();
+      controls.clear();
+      starter.fields.forEach(add);
+      paintAppearance();
+      refresh();
+      name.focus();
+    };
+
     if (t?.fields.length) t.fields.forEach(add);
     else add();
+
     const foot = footer(root);
     action(foot,"plus","항목 추가",()=>add().focus(),"항목 추가");
-    this.submit(foot,previous?"변경 저장":"만들기",async()=>{
+    if (isPreset && builtin && hasPresetOverride(p,builtin.id)) {
+      action(foot,"rotate-ccw","원래대로 초기화",()=>confirmModal(
+        this.app,
+        "‘"+builtin.name+"’ 프리셋을 초기화할까요?",
+        "수정된 프리셋 설정을 지우고 기본 양식으로 되돌립니다. 기존 기록 파일은 유지됩니다.",
+        async()=>{
+          const ok = await p.updateFromControl(prefs=>{
+            const overrides = {...(prefs.overrides || {})};
+            delete overrides[builtin.id];
+            return {overrides};
+          });
+          if (ok) {
+            p.docSheet?.refreshAll?.();
+            new Notice("프리셋을 기본값으로 초기화했습니다.");
+            this.close();
+          }
+        }
+      ),"원래대로 초기화");
+    }
+    this.submit(foot,isPreset||previous?"변경 저장":"만들기",async()=>{
       if (previous && !p.prefs.custom.includes(previous)) throw Error("양식이 변경됐습니다. 다시 열어 주세요.");
+      if (isPreset && !builtin) throw Error("원본 프리셋을 찾을 수 없습니다.");
       const fields = items().map(item=>{
-        const {def,title,kind,options,initial,hidden} = item;
+        const {def,title,kind,tier,placeholder,options,initial,hidden} = item;
         const type = Object.keys(kinds).find(k=>kinds[k]===kind.value);
         const next = {label:title.value.trim(),type};
         if (def.key) next.key=def.key;
-        if (def.tier) next.tier=def.tier;
-        if (def.placeholder) next.placeholder=def.placeholder;
+        if (tier.value) next.tier=tier.value;
+        if (placeholder.value || def.placeholder!==undefined) next.placeholder=placeholder.value;
         next.hidden=hidden;
         if (type==="select") next.options=def.options && options.value===def.options.join(", ")
           ? def.options : options.value.split(",").map(s=>s.trim());
         next.default=initial.value;
         return next;
       });
-      const draft = {name:name.value,group:group.value||"내 양식",fields,review:review.checked};
-      if (t) Object.assign(draft,{color:t.color,icon:t.icon});
+      const draft = {
+        name:name.value,
+        group:group.value || builtin?.group || "내 양식",
+        fields,
+        review:review.checked,
+        color:selectedColor,
+        icon:selectedIcon
+      };
       let result;
       const index = items().findIndex(item=>item.id===prompt.value);
       const usePrompt = review.checked && index>=0;
+      if (isPreset) {
+        await p.update(prefs=>{
+          result = savePresetOverride(draft,builtin,p.types);
+          if (usePrompt && result.fields[index]) result.promptKey=result.fields[index].key;
+          else delete result.promptKey;
+          const overrides = {...(prefs.overrides || {})};
+          overrides[builtin.id] = result;
+          return {overrides};
+        });
+        p.docSheet?.refreshAll?.();
+        new Notice("프리셋 변경을 저장했습니다.");
+        this.close();
+        return;
+      }
       await p.update(({custom})=>{
         if (previous && !custom.includes(previous)) throw Error("양식이 변경됐습니다. 다시 열어 주세요.");
         result = saveType(draft,p.types,previous);
