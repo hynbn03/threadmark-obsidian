@@ -706,6 +706,7 @@ class Library extends ItemView {
       return;
     }
     this.hub?.classList.toggle("rs-is-home", home);
+    this.hub?.classList.toggle("rs-in-collection", !home && Boolean(filter.type));
     if (this.subbar) this.subbar.hidden = home;
     this.warning.hidden=!p.store.warnings.size;
     this.warningText.textContent="목록 제외 "+p.store.warnings.size+"건 · 원문 확인";
@@ -1021,7 +1022,6 @@ class Library extends ItemView {
       return node.textContent;
     }).join(" · "));
     const side = strip(line,"rs-side");
-    if (!this.filter.chronological && row.updated) side.createSpan({text:localDay(0,row.updated).slice(5),attr:{title:"수정일"}});
     action(side,"eye","미리보기",()=>this.previewRow(row)).addClass("rs-secondary");
     const star = action(side,"star","즐겨찾기",async () => {
       if(star.ariaBusy==="true")return;
@@ -1032,6 +1032,7 @@ class Library extends ItemView {
     });
     star.addClass("rs-star");
     star.ariaPressed = String(!!row.starred);
+    if (!this.filter.chronological && row.updated) side.createSpan({text:localDay(0,row.updated).slice(5),attr:{title:"수정일"}});
     action(side,"ellipsis","기록 메뉴",e=>this.menu(row,e.currentTarget));
     line.oncontextmenu = e=>{e.preventDefault();this.menu(row,e);};
     return line;

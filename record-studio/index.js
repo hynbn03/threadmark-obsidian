@@ -8,7 +8,8 @@ const { inherit } = require("./context");
 const { isDate } = require("./facets");
 const { templates, extensions } = require("./templates");
 const { VIEW, EXPLORE, capture, presetFields, initialFilter, catalogOrder, localDay } = require("./model");
-const { appendTaskToBody, formatTaskText } = require("./task-utils");
+const { appendTaskToBody, formatTaskText, extractTasks } = require("./task-utils");
+const { effectiveBodyTemplate, renderNoteTemplate } = require("./note-templates");
 const { registerPlanner } = require("./planner");
 const { enhance } = require("./specialties");
 const {observe,attach,linkFor,inspect}=require("./links");
@@ -126,6 +127,32 @@ module.exports = class Studio extends Plugin {
       return this.applyForm(file);
     });
     command("new-form-note","새 양식 노트 만들기",()=>this.createFormNote());
+    command("insert-form-template","현재 양식 본문 템플릿 삽입",async()=>{
+      const file=this.app.workspace.getActiveFile();
+      if (!file || file.extension!=="md") return new Notice("먼저 Markdown 노트를 여세요.");
+      const row=this.rowsByPath?.get(file.path) || await this.store.read(file,false);
+      if (!row) return new Notice("먼저 이 노트에 기록실 양식을 적용하세요.");
+      const type=this.kind(row.type);
+      const rendered=this.renderFormTemplate(type,{
+        title:row.title || file.basename,
+        folder:file.parent?.name || "",
+        fields:row.fields || {}
+      });
+      if (!rendered) return new Notice("이 양식에는 본문 템플릿이 없습니다.");
+      this.ensureWritable();
+      await this.app.vault.process(file,raw=>{
+        const m=/^(\ufeff?---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$))/.exec(raw);
+        const prefix=m?m[1]:"";
+        const body=m?raw.slice(m[1].length):raw;
+        const trimmed=body.replace(/\s+$/,"");
+        return prefix+(trimmed ? trimmed+"\n\n"+rendered : rendered);
+      });
+      const updated=await this.store.read(file,false);
+      if (updated) this.setRow(updated);
+      this.redraw();
+      this.docSheet?.refreshPath(file.path);
+      new Notice("본문 템플릿을 삽입했습니다.");
+    });
     command("new","빠른 메모",()=>this.edit(capture("")));
     command("pick","양식을 골라 기록",()=>this.pick());
     command("build","내 양식 만들기",()=>new (require("./studio").Builder)(this).open());
@@ -472,6 +499,33 @@ module.exports = class Studio extends Plugin {
       this.docSheet?.refreshPath(file.path);
     } catch {}
   }
+  renderFormTemplate(type, opts = {}) {
+    const rawTpl = effectiveBodyTemplate(type);
+    if (!rawTpl) return "";
+    let yesterdayTasks = opts.yesterdayTasks;
+    if (!yesterdayTasks && type?.id === "daily-log") {
+      const curDay = opts.fields?.day || opts.title || localDay();
+      const earlier = (this.rows || [])
+        .filter(r => r && r.type === "daily-log")
+        .map(r => ({ row: r, day: r.fields?.day || (r.title || "").trim() || "" }))
+        .filter(x => /^\d{4}-\d{2}-\d{2}$/.test(x.day) && x.day < curDay)
+        .sort((a, b) => b.day.localeCompare(a.day));
+      for (const cand of earlier) {
+        const open = extractTasks(cand.row.body || "", { includeDone: false });
+        if (open.length) {
+          yesterdayTasks = open;
+          break;
+        }
+      }
+    }
+    return renderNoteTemplate(rawTpl, {
+      title: opts.title || "",
+      folder: opts.folder || "",
+      form: type?.name || "",
+      fields: opts.fields || {},
+      yesterdayTasks
+    });
+  }
   async autoApplyFolderForm(file,formId) {
     if (this.stopped || this.settingsBlocked) return;
     if (this.app.vault.getAbstractFileByPath(file.path)!==file) return;
@@ -485,11 +539,11 @@ module.exports = class Studio extends Plugin {
     const stem=file.basename;
     const day=stem.slice(0,10);
     if (isDate(day) && type.fields.some(f=>f.key==="day" && f.type==="date")) fields.day=day;
-    if (type.id==="course" && !fields.course) {
-      const folder=file.parent?.name?.replace(/^\d+\.\s*/,"");
-      if (folder) fields.course=folder;
-    }
+    const folderName=file.parent?.name?.replace(/^\d+\.\s*/,"") || "";
+    if (type.id==="course" && !fields.course && folderName) fields.course=folderName;
     try {
+      const tplBody=this.renderFormTemplate(type,{title:stem,folder:folderName,fields});
+      if (tplBody) await this.app.vault.modify(file,tplBody);
       const saved=await this.store.adopt(file,{type:type.id,title:stem,fields},()=>this.ensureWritable());
       this.setRow(saved);
       this.redraw();
@@ -506,11 +560,13 @@ module.exports = class Studio extends Plugin {
       const stamp=[today.getFullYear(),String(today.getMonth()+1).padStart(2,"0"),String(today.getDate()).padStart(2,"0")].join("-");
       const baseTitle=type.id==="daily-log" ? stamp : type.name+" "+stamp;
       const fields=presetFields(type);
+      const folderName=activeFile?.parent?.name || "";
       let file;
       if (dir && dir!=="/" && !dir.startsWith(".")) {
         let name=baseTitle, n=1;
         while (this.app.vault.getAbstractFileByPath(dir+"/"+name+".md")) name=baseTitle+" ("+(++n)+")";
-        file=await this.app.vault.create(dir+"/"+name+".md","");
+        const tplBody=this.renderFormTemplate(type,{title:name,folder:folderName,fields});
+        file=await this.app.vault.create(dir+"/"+name+".md",tplBody);
         const saved=await this.store.adopt(file,{type:type.id,title:name,fields},()=>this.ensureWritable());
         this.setRow(saved);
         this.redraw();
@@ -518,7 +574,8 @@ module.exports = class Studio extends Plugin {
         this.docSheet?.refreshPath(saved.path);
         return;
       }
-      const saved=await this.write({...this.capture("",type.id),title:baseTitle,fields});
+      const tplBody=this.renderFormTemplate(type,{title:baseTitle,folder:FOLDER,fields});
+      const saved=await this.write({...this.capture("",type.id),title:baseTitle,fields,body:tplBody});
       await this.openNote(saved.path);
       this.docSheet?.refreshPath(saved.path);
     } catch(e) { new Notice(e.message); }
@@ -536,10 +593,26 @@ module.exports = class Studio extends Plugin {
     if (!type) return new (require("./forms").Picker)(this,t=>this.applyForm(file,t)).open();
     try {
       this.ensureWritable();
+      const fields=presetFields(type);
+      const rawCurrent=await this.app.vault.read(file);
+      const hdr=/^\ufeff?---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/.exec(rawCurrent);
+      const currentBody=hdr ? rawCurrent.slice(hdr[0].length) : rawCurrent;
+      if (!currentBody.trim()) {
+        const tplBody=this.renderFormTemplate(type,{title:file.basename,folder:file.parent?.name || "",fields});
+        if (tplBody) {
+          await this.app.vault.process(file,raw=>{
+            const m=/^\ufeff?---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/.exec(raw);
+            const prefix=m?m[0]:"";
+            const body=m?raw.slice(m[0].length):raw;
+            if (body.trim()) return raw;
+            return prefix+tplBody;
+          });
+        }
+      }
       const saved=await this.store.adopt(file,{
         type:type.id,
         title:file.basename,
-        fields:presetFields(type)
+        fields
       },()=>this.ensureWritable());
       this.setRow(saved);
       this.redraw();
@@ -620,7 +693,9 @@ module.exports = class Studio extends Plugin {
     if (!dir) dir = FOLDER;
     const type = this.kind("daily-log");
     const fields = { ...presetFields(type), day: today };
-    const initialBody = taskText ? appendTaskToBody("", taskText) : "";
+    const folderLabel = dir === FOLDER ? FOLDER : (dir.split("/").pop() || dir);
+    const tplBody = this.renderFormTemplate(type, { title: today, folder: folderLabel, fields });
+    const initialBody = taskText ? appendTaskToBody(tplBody, taskText) : tplBody;
     let saved = null;
     if (dir && dir !== FOLDER) {
       const candidatePath = `${dir}/${today}.md`;

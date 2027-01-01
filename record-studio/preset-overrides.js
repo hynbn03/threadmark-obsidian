@@ -5,7 +5,7 @@ const MAX_FIELDS = 100;
 const MAX_OPTIONS = 100;
 const FIELD_TYPES = new Set(['text', 'long', 'select', 'url', 'date', 'number']);
 const FIELD_KEYS = ['key', 'type', 'label', 'options', 'placeholder', 'default', 'hidden', 'tier'];
-const OVERRIDE_KEYS = ['id', 'name', 'group', 'fields', 'review', 'promptKey', 'color', 'icon', 'writing'];
+const OVERRIDE_KEYS = ['id', 'name', 'group', 'fields', 'review', 'promptKey', 'color', 'icon', 'writing', 'bodyTemplate'];
 const CUSTOM_KEY_RE = /^u[1-9]\d*$/;
 const BUILTIN_ID_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
@@ -138,6 +138,7 @@ function template(input, id, fields, writing, at) {
     result.color = color;
   }
   if (input.icon !== undefined) result.icon = key(input.icon, `${at} 아이콘`);
+  if (input.bodyTemplate !== undefined) result.bodyTemplate = string(input.bodyTemplate, 20000, `${at} 본문 템플릿`);
   if (writing !== undefined) result.writing = writing;
   return result;
 }

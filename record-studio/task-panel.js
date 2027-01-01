@@ -140,7 +140,8 @@ function showPriorityMenu(anchor, currentId, onPick) {
     const title = level.emoji ? `${level.emoji} ${level.label}` : level.label;
     menu.addItem(item => {
       item.setTitle(title);
-      if (level.id === currentId) item.setIcon("check");
+      if (typeof item.setChecked === "function") item.setChecked(level.id === currentId);
+      else if (level.id === currentId) item.setIcon("check");
       item.onClick(() => onPick(level.id));
     });
   }
@@ -158,7 +159,8 @@ function showDueMenu(anchor, currentDue, onPick) {
   for (const [label, day] of choices) {
     menu.addItem(item => {
       item.setTitle(`${label} (${day.slice(5)})`);
-      if (currentDue === day) item.setIcon("check");
+      if (typeof item.setChecked === "function") item.setChecked(currentDue === day);
+      else if (currentDue === day) item.setIcon("check");
       item.onClick(() => onPick(day));
     });
   }
@@ -176,7 +178,8 @@ function showChoiceMenu(anchor, options, current, onPick) {
   for (const [value, title] of options) {
     menu.addItem(item => {
       item.setTitle(title);
-      if (value === current) item.setIcon("check");
+      if (typeof item.setChecked === "function") item.setChecked(value === current);
+      else if (value === current) item.setIcon("check");
       item.onClick(() => onPick(value));
     });
   }

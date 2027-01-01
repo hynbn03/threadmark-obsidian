@@ -6,7 +6,7 @@ const MAX_TEMPLATES = 100;
 const MAX_FIELDS = 100;
 const MAX_OPTIONS = 100;
 const FIELD_TYPES = new Set(['text', 'long', 'select', 'url', 'date', 'number']);
-const DRAFT_KEYS = ['name', 'group', 'fields', 'review', 'promptKey', 'color', 'icon'];
+const DRAFT_KEYS = ['name', 'group', 'fields', 'review', 'promptKey', 'color', 'icon', 'bodyTemplate'];
 const TEMPLATE_KEYS = ['id', ...DRAFT_KEYS];
 const CATALOG_KEYS = [...TEMPLATE_KEYS, 'writing'];
 const FIELD_KEYS = ['key', 'type', 'label', 'options', 'placeholder', 'default', 'hidden', 'tier'];
@@ -142,6 +142,7 @@ function template(input, id, fields, at) {
     result.color = color;
   }
   if (input.icon !== undefined) result.icon = key(input.icon, `${at} 아이콘`);
+  if (input.bodyTemplate !== undefined) result.bodyTemplate = string(input.bodyTemplate, 20000, `${at} 본문 템플릿`);
   return result;
 }
 

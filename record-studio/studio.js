@@ -3,6 +3,7 @@ const { strip, action, badge, field, footer, choice, motionModes } = require("./
 const { matches } = require("./model");
 const { saveType, exportPack, importPack } = require("./schema");
 const { savePresetOverride } = require("./preset-overrides");
+const { TEMPLATE_VARIABLES, defaultBodyTemplate, effectiveBodyTemplate, renderNoteTemplate } = require("./note-templates");
 
 const kinds = { text:"텍스트",long:"본문",date:"날짜",number:"숫자",url:"링크",select:"선택" };
 const tierChoices = { "":"기본", deep:"심화", expert:"전문가" };
@@ -603,11 +604,93 @@ class Builder extends StudioModal {
       starter.fields.forEach(add);
       paintAppearance();
       refresh();
+      if (tplArea && starter.bodyTemplate !== undefined) {
+        tplArea.value = starter.bodyTemplate;
+        updateTplPreview?.();
+      }
       name.focus();
     };
 
     if (t?.fields.length) t.fields.forEach(add);
     else add();
+
+    // Standalone Form Note Body Template Editor (Zero Templater required)
+    const tplSec = root.createDiv("rs-tpl-editor");
+    const tplHead = strip(tplSec, "rs-tpl-head");
+    tplHead.createSpan({ cls: "rs-section-label", text: "노트 본문 템플릿" });
+    const resetTplBtn = action(tplHead, "rotate-ccw", "기본 템플릿 복원", () => {
+      tplArea.value = isPreset && builtin ? defaultBodyTemplate(builtin.id) : "";
+      updateTplPreview();
+    }, "기본 템플릿 복원");
+    resetTplBtn.addClass("rs-tpl-reset");
+    tplSec.createDiv({ cls: "rs-tpl-hint", text: "새 노트를 만들 때 자동으로 들어가는 Markdown 본문입니다. 비워 두면 빈 노트로 시작합니다." });
+
+    const tplVars = tplSec.createDiv("rs-tpl-vars");
+    const tplArea = tplSec.createEl("textarea", {
+      cls: "rs-tpl-area",
+      attr: {
+        rows: "5",
+        placeholder: "## 핵심 정리\n\n## 메모\n",
+        "aria-label": "노트 본문 템플릿"
+      }
+    });
+    tplArea.value = t ? effectiveBodyTemplate(t) : "";
+
+    const insertVar = token => {
+      const start = tplArea.selectionStart ?? tplArea.value.length;
+      const end = tplArea.selectionEnd ?? start;
+      tplArea.value = tplArea.value.slice(0, start) + token + tplArea.value.slice(end);
+      const nextPos = start + token.length;
+      tplArea.focus();
+      try { tplArea.setSelectionRange(nextPos, nextPos); } catch {}
+      updateTplPreview();
+    };
+
+    const renderTplVars = () => {
+      tplVars.empty();
+      for (const v of TEMPLATE_VARIABLES) {
+        if (v.dailyOnly && t?.id !== "daily-log") continue;
+        const chip = tplVars.createEl("button", {
+          cls: "rs-tpl-var-chip",
+          attr: { type: "button", title: v.token },
+          text: v.label
+        });
+        chip.onclick = () => insertVar(v.token);
+      }
+      for (const item of items()) {
+        if (item.hidden || !item.def?.key) continue;
+        const label = (item.title.value || "").trim() || item.def.label;
+        const token = `{{field:${item.def.key}}}`;
+        const chip = tplVars.createEl("button", {
+          cls: "rs-tpl-var-chip is-field",
+          attr: { type: "button", title: token },
+          text: label
+        });
+        chip.onclick = () => insertVar(token);
+      }
+    };
+
+    const tplPreview = tplSec.createEl("details", { cls: "rs-tpl-preview" });
+    tplPreview.createEl("summary", { text: "치환 미리보기" });
+    const tplPreviewPre = tplPreview.createEl("pre", { cls: "rs-code" });
+    const updateTplPreview = () => {
+      const sampleFields = {};
+      for (const item of items()) {
+        if (item.def?.key) sampleFields[item.def.key] = item.initial.value || item.placeholder.value || item.title.value || "";
+      }
+      const rendered = renderNoteTemplate(tplArea.value, {
+        title: name.value.trim() || builtin?.name || "예시 노트",
+        folder: group.value.trim() || "내 폴더",
+        form: name.value.trim() || builtin?.name || "새 양식",
+        fields: sampleFields,
+        yesterdayTasks: t?.id === "daily-log" ? ["어제 남은 할 일"] : []
+      });
+      tplPreviewPre.textContent = rendered || "(빈 노트로 시작)";
+    };
+    tplArea.oninput = updateTplPreview;
+    tplPreview.ontoggle = () => { if (tplPreview.open) updateTplPreview(); };
+    renderTplVars();
+    updateTplPreview();
 
     const foot = footer(root);
     action(foot,"plus","항목 추가",()=>add().focus(),"항목 추가");
@@ -654,6 +737,12 @@ class Builder extends StudioModal {
         color:selectedColor,
         icon:selectedIcon
       };
+      const rawTpl = tplArea.value.replace(/\r\n/g, "\n");
+      if (isPreset && builtin) {
+        if (rawTpl !== defaultBodyTemplate(builtin.id)) draft.bodyTemplate = rawTpl;
+      } else if (rawTpl || previous?.bodyTemplate !== undefined) {
+        draft.bodyTemplate = rawTpl;
+      }
       let result;
       const index = items().findIndex(item=>item.id===prompt.value);
       const usePrompt = review.checked && index>=0;

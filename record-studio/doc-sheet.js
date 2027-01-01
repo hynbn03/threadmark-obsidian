@@ -3,12 +3,13 @@ const { action, badge, field, syncPillSelect, strip } = require("./ui");
 const { layout } = require("./depth");
 const { isDetail } = require("./specialties");
 const { tags, presetFields, localDay } = require("./model");
-const { syncBodyFields, SUMMARY_START } = require("./doc-sync");
+const { syncBodyFields, stripSummary, SUMMARY_START } = require("./doc-sync");
 const { validPath, extraHeader } = require("./store");
 const wellness = require("./wellness");
 const { clockField, readClock } = require("./clock");
 const { parseTaskStats, appendTaskToBody } = require("./task-utils");
 const { createNoteTaskSection } = require("./task-panel");
+const { effectiveBodyTemplate } = require("./note-templates");
 
 const HOST_CLS = "rs-doc-host";
 const PROMPT_CLS = "rs-doc-prompt-host";
@@ -400,6 +401,11 @@ class DocSheetController {
           noteTaskPanel.toggleOpen();
         }));
       }
+      if (effectiveBodyTemplate(type)) {
+        menu.addItem(i => i.setIcon("file-text").setTitle("본문 템플릿 삽입").onClick(() => {
+          void insertFormTemplate();
+        }));
+      }
       menu.addSeparator();
       menu.addItem(i => i.setIcon("sliders-horizontal").setTitle("상세 편집 창 열기").onClick(() => { void openDetailModal(); }));
       menu.addItem(i => i.setIcon("layout-list").setTitle("양식 편집").onClick(() => {
@@ -716,6 +722,17 @@ class DocSheetController {
         promptTray.hidden = true;
       }
 
+      const hasBodyTemplate = Boolean(effectiveBodyTemplate(type));
+      const cleanBody = stripSummary(typeof currentRow.body === "string" ? currentRow.body : "").trim();
+      if (hasBodyTemplate && !cleanBody) {
+        const tplChip = chipBar.createEl("button", {
+          cls: "rs-doc-add-chip",
+          text: "+ 본문 템플릿 넣기",
+          attr: { type: "button" }
+        });
+        tplChip.onclick = () => { void insertFormTemplate(); };
+      }
+
       chipBar.hidden = !chipBar.childElementCount;
     };
     syncExtrasLayout();
@@ -911,6 +928,23 @@ class DocSheetController {
           this.savingPaths.delete(path);
         }
       });
+    };
+
+    const insertFormTemplate = async () => {
+      const rendered = p.renderFormTemplate?.(type, {
+        title: currentRow.title || file.basename,
+        folder: folderName === "/" ? "" : folderName,
+        fields: currentRow.fields || {}
+      });
+      if (!rendered) return;
+      await mutateFile(raw => {
+        const m = /^(\ufeff?---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$))/.exec(raw);
+        const prefix = m ? m[1] : "";
+        const body = m ? raw.slice(m[1].length) : raw;
+        const trimmed = body.replace(/\s+$/, "");
+        return prefix + (trimmed ? trimmed + "\n\n" + rendered : rendered);
+      });
+      new Notice("본문 템플릿을 삽입했습니다.");
     };
 
     noteTaskPanel = createNoteTaskSection(bodyWrap, {

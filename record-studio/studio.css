@@ -2438,12 +2438,13 @@ button.rs-tp-filter-chip:hover {
 }
 button.rs-tp-filter-reset {
   height: 22px;
-  padding: 0 6px;
-  border: 0;
-  border-radius: 5px;
+  padding: 0 8px;
+  border: 1px solid color-mix(in srgb, var(--text-normal) 11%, transparent);
+  border-radius: 999px;
   background: transparent;
   box-shadow: none;
   font-size: 11px;
+  font-weight: 520;
   color: var(--text-muted);
   cursor: pointer;
 }
@@ -2611,6 +2612,10 @@ button.rs-tp-batch-btn.is-primary:hover:enabled {
 .rs-tp-list.is-batch .rs-tp-row.is-selected {
   box-shadow: inset 2px 0 0 var(--interactive-accent);
 }
+.rs-tp-list.is-batch .rs-tp-check {
+  border-radius: 50%;
+  border-color: color-mix(in srgb, var(--interactive-accent) 55%, var(--text-faint));
+}
 .rs-tp-check {
   flex: none;
   width: 15px;
@@ -2646,10 +2651,14 @@ button.rs-tp-inline-tag:hover {
   color: var(--text-normal);
 }
 .rs-tp-date-note {
-  font-size: 10.5px;
-  color: var(--text-faint);
+  font-size: 11px;
+  color: var(--text-muted);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+.rs-in-collection .rs-row .rs-meta .rs-kind {
+  opacity: 0.58;
+  font-weight: 500;
 }
 button.rs-tp-prio {
   display: inline-flex;
