@@ -5,6 +5,7 @@ const FOLDER = '\uAE30\uB85D\uC2E4';
 const DEFAULTS = { body: '', fields: {}, starred: false, source: '', review: '', tags: [] };
 const METADATA = Object.freeze(['type', 'title', 'created', 'updated', 'starred', 'source', 'review', 'tags']);
 const recordFile = Symbol("record file");
+const extraHeader = Symbol("extra frontmatter");
 const pending = new WeakMap();
 const whenIdle = owner => pending.get(owner) ?? Promise.resolve();
 
@@ -20,11 +21,16 @@ const INVALID = /[<>:"/\\|?*#^\[\]\x00-\x1f\x7f\uD800-\uDFFF]/u;
 const reserved = name => /^(?:con|prn|aux|nul|com[1-9\u00b9\u00b2\u00b3]|lpt[1-9\u00b9\u00b2\u00b3]|conin\$|conout\$)$/i
   .test(name.split('.',1)[0].trimEnd());
 
+function validSegment(part) {
+  return !!part && !/^[.\s]|[.\s]$/.test(part) && !INVALID.test(part) && !reserved(part);
+}
+
 function validPath(path) {
-  if (typeof path !== 'string' || !path.startsWith(FOLDER+'/') || path.slice(-3).toLowerCase() !== '.md') return false;
-  const name = path.slice(FOLDER.length+1,-3);
-  return !!name && !/^[.\s]|[.\s]$/.test(name) && !INVALID.test(name) && !reserved(name) &&
-    (name.length<=84 || encoder.encodeInto(name,stemBytes).read===name.length);
+  if (typeof path !== 'string' || path.slice(-3).toLowerCase() !== '.md' || path.startsWith('/') || path.includes('\\')) return false;
+  const parts = path.split('/');
+  const name = parts.pop().slice(0, -3);
+  if (!validSegment(name) || !(name.length <= 84 || encoder.encodeInto(name, stemBytes).read === name.length)) return false;
+  return parts.every(validSegment);
 }
 
 function storagePath(title, children, vault) {
@@ -76,6 +82,8 @@ function literal(value) {
 function serialize(row) {
   let text = '---\nrecord-studio: 1\n';
   for (const key of METADATA) text += key+': '+literal(row[key])+'\n';
+  const extras = row[extraHeader];
+  if (Array.isArray(extras)) for (const line of extras) text += line+'\n';
   const keys = Object.keys(row.fields);
   text += keys.length ? 'fields:\n' : 'fields: {}\n';
   for (const key of keys) text += '  '+literal(key)+': '+literal(row.fields[key])+'\n';
@@ -84,37 +92,135 @@ function serialize(row) {
 
 const OPEN = /^\ufeff?---\r?\n/;
 const HEADER = /^\ufeff?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
+const HAS_MARK = /^record-studio:/m;
 const properties = new Set(['record-studio',...METADATA]);
+
+function parseScalar(raw, allowPlain) {
+  const trimmed = raw.trim();
+  if (trimmed === '') return allowPlain ? '' : undefined;
+  try { return JSON.parse(trimmed); }
+  catch (error) {
+    if (allowPlain && !/^["'\[{]/.test(trimmed)) return trimmed;
+    throw error;
+  }
+}
+
+function cleanTag(raw) {
+  const text = String(raw || '').trim().replace(/^["'](.*)["']$/, '$1').trim().replace(/^#+/, '');
+  return text;
+}
+
+function extractLegacyHeader(raw) {
+  const header = HEADER.exec(raw);
+  if (!header) return { extraLines: [], legacyTags: [], body: raw.replace(/^\ufeff/, '') };
+  const extraLines = [];
+  const legacyTags = [];
+  let inTags = false;
+  for (const line of header[1].split(/\r?\n/)) {
+    if (inTags) {
+      if (/^\s*-\s+/.test(line)) {
+        const t = cleanTag(line.replace(/^\s*-\s+/, ''));
+        if (t) legacyTags.push(t);
+        continue;
+      }
+      if (!line.trim()) continue;
+      inTags = false;
+    }
+    const tagLine = /^tags:\s*(.*)$/.exec(line);
+    if (tagLine) {
+      const rest = tagLine[1].trim();
+      if (!rest) { inTags = true; continue; }
+      if (rest.startsWith('[') && rest.endsWith(']')) {
+        for (const item of rest.slice(1, -1).split(',')) {
+          const t = cleanTag(item);
+          if (t) legacyTags.push(t);
+        }
+      } else {
+        for (const item of rest.split(/[,\s]+/)) {
+          const t = cleanTag(item);
+          if (t) legacyTags.push(t);
+        }
+      }
+      continue;
+    }
+    if (/^(?:record-studio|type|title|created|updated|starred|source|review|fields):/.test(line)) continue;
+    extraLines.push(line);
+  }
+  return { extraLines, legacyTags, body: raw.slice(header[0].length) };
+}
 
 function parse(raw,path) {
   const header=HEADER.exec(raw);
-  if (!header) return null;
+  if (!header || !HAS_MARK.test(header[1])) return null;
   const data=Object.create(null);
-  let nested=false;
+  const extraLines=[];
+  let mode='top';
   try {
     for (const line of header[1].split(/\r?\n/)) {
       if (!line) continue;
+      if (mode==='fields' && line.startsWith('  ')) {
+        const pair=/^  ("(?:[^"\\]|\\.)*"|[A-Za-z0-9_$-][^:\r\n]*):(.*)$/.exec(line);
+        if (!pair) return null;
+        const key=pair[1].startsWith('"') ? JSON.parse(pair[1]) : pair[1].trim();
+        if (Object.hasOwn(data.fields,key)) return null;
+        data.fields[key]=parseScalar(pair[2], true);
+        continue;
+      }
+      if (mode==='tags' && /^\s*-\s+/.test(line)) {
+        const t=cleanTag(line.replace(/^\s*-\s+/,''));
+        if (t) data.tags.push(t);
+        continue;
+      }
+      if (mode==='extra' && /^[ \t]/.test(line)) {
+        extraLines.push(line);
+        continue;
+      }
+      mode='top';
       if (line==='fields:' || line==='fields: {}') {
         if (data.fields) return null;
         data.fields=Object.create(null);
-        nested=line==='fields:';
+        mode=line==='fields:' ? 'fields' : 'top';
         continue;
       }
-      nested=nested && line.startsWith('  ');
-      const pair=nested ? /^  ("(?:[^"\\]|\\.)*"): (.*)$/.exec(line) : /^([a-z-]+): (.+)$/.exec(line);
-      if (!pair || (!nested && !properties.has(pair[1]))) return null;
-      const target=nested ? data.fields : data;
-      const key=nested ? JSON.parse(pair[1]) : pair[1];
-      if (Object.hasOwn(target,key)) return null;
-      target[key]=JSON.parse(pair[2]);
+      const pair=/^([^:\s][^:\r\n]*):(.*)$/.exec(line);
+      if (!pair) {
+        if (/^\s*#/.test(line)) { extraLines.push(line); continue; }
+        return null;
+      }
+      const key=pair[1], rest=pair[2];
+      if (!properties.has(key)) {
+        extraLines.push(line);
+        mode='extra';
+        continue;
+      }
+      if (Object.hasOwn(data,key)) return null;
+      if (key==='tags' && !rest.trim()) {
+        data.tags=[];
+        mode='tags';
+        continue;
+      }
+      const allowPlain=key!=='record-studio' && key!=='starred' && key!=='tags';
+      data[key]=parseScalar(rest, allowPlain);
     }
     if (data['record-studio']!==1 || !data.fields) return null;
     data.body=raw.slice(header[0].length);
-    return {...validate(data),path,raw};
+    const result={...validate(data),path,raw};
+    if (extraLines.length) result[extraHeader]=extraLines;
+    return result;
   } catch (error) {
     if (error instanceof SyntaxError || error instanceof TypeError) return null;
     throw error;
   }
+}
+
+function collectMarkdown(node, out = []) {
+  if (!node) return out;
+  if (Array.isArray(node.children)) {
+    for (const child of node.children) collectMarkdown(child, out);
+  } else if (validPath(node.path)) {
+    out.push(node);
+  }
+  return out;
 }
 
 function markdownFile(vault,path) {
@@ -145,14 +251,16 @@ class RecordStore {
 
   // Cache only validated primitives, never trust a mutable editor's created date.
   #bind(file,row) {
-    this.#versions.set(file,{raw:row.raw,created:row.created});
+    this.#versions.set(file,{raw:row.raw,created:row.created,[extraHeader]:row[extraHeader]});
     row[recordFile] = file;
     return row;
   }
 
   async list() {
     this.warnings.clear();
-    const files = this.vault.getAbstractFileByPath(FOLDER)?.children || [];
+    const files = typeof this.vault.getMarkdownFiles === 'function'
+      ? this.vault.getMarkdownFiles().filter(f => validPath(f.path))
+      : collectMarkdown(this.vault.getAbstractFileByPath(FOLDER));
     const rows = await this.batch([...files],true);
     const times=new Map();
     for(const row of rows)if(row)times.set(row,Date.parse(row.updated));
@@ -215,6 +323,7 @@ class RecordStore {
       const existing=prior?.raw===current ? prior : parse(current,path);
       if (!existing) throw new Error('Not a Record Studio note');
       data.created=existing.created;
+      if (existing[extraHeader]?.length) data[extraHeader]=[...existing[extraHeader]];
       data.path=path;
       data.raw=serialize(data);
       check();
@@ -222,6 +331,31 @@ class RecordStore {
     });
     return this.#bind(file,data);
   }
+
+  async adopt(file,record,check=()=>{}) {
+    const vault=this.vault, path=typeof file==='string' ? file : file?.path;
+    if (!validPath(path)) throw new TypeError('Invalid note path');
+    const target=markdownFile(vault,path);
+    if (!target || (file!==path && target!==file)) throw new Error('Note no longer exists');
+    if (typeof vault.process!=='function') throw new Error('Updating records requires vault.process');
+    const now=new Date().toISOString();
+    let data;
+    await vault.process(target,current=>{
+      if (markdownFile(vault,path)!==target) throw new Error('Record changed; reload before saving');
+      const header=HEADER.exec(current);
+      if (header && HAS_MARK.test(header[1])) throw new Error('Already a Record Studio note');
+      const {extraLines,legacyTags,body}=extractLegacyHeader(current);
+      const mergedTags=[...new Set([...legacyTags,...(record.tags||[])])];
+      const created=record.created || (target.stat?.ctime ? new Date(target.stat.ctime).toISOString() : now);
+      data=validate({...DEFAULTS,...record,body,tags:mergedTags,created,updated:now});
+      if (extraLines.length) data[extraHeader]=extraLines;
+      data.path=path;
+      data.raw=serialize(data);
+      check();
+      return data.raw;
+    });
+    return this.#bind(target,data);
+  }
 }
 
-module.exports = { RecordStore, recordFile, parse, validPath, validate, METADATA, enqueue, whenIdle };
+module.exports = { RecordStore, recordFile, extraHeader, parse, validPath, validate, METADATA, enqueue, whenIdle };

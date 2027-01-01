@@ -1,6 +1,6 @@
 const { Plugin, Notice } = require("obsidian");
 const { motionModes } = require("./ui");
-const { RecordStore, enqueue, whenIdle } = require("./store");
+const { RecordStore, enqueue, whenIdle, validPath } = require("./store");
 const { preferences,recoverPreferences,settingsPatch,afterSave } = require("./preferences");
 const {Recovery}=require("./recovery");
 
@@ -89,8 +89,15 @@ module.exports = class Studio extends Plugin {
     this.registerEvent(this.app.workspace.on("file-menu",(menu,file)=>{
       if (!file.extension) return;
       menu.addItem(i=>i.setIcon("network").setTitle("연결 탐색기에서 보기").onClick(()=>this.openExplorer(file.path)));
+      if (file.extension==="md" && validPath(file.path))
+        menu.addItem(i=>i.setIcon("layout-list").setTitle("이 노트에 기록실 양식 적용").onClick(()=>this.applyForm(file)));
       menu.addItem(i=>i.setIcon("file-plus-2").setTitle("기록실 양식으로 연결").onClick(()=>this.linkedRecord(file)));
     }));
+    command("apply-form-here","현재 노트에 기록실 양식 적용",()=>{
+      const file=this.app.workspace.getActiveFile();
+      if (!file || file.extension!=="md") return new Notice("먼저 Markdown 노트를 여세요.");
+      return this.applyForm(file);
+    });
     command("new","빠른 메모",()=>this.edit(capture("")));
     command("pick","양식을 골라 기록",()=>this.pick());
     command("build","내 양식 만들기",()=>new (require("./studio").Builder)(this).open());
@@ -144,8 +151,8 @@ module.exports = class Studio extends Plugin {
       if (!this.ready && !this.loading) return;
       if(event!=="modify") this.sourcesDirty=true;
       for (const path of [file.path,oldPath]) {
-        if (path==="기록실") this.full=true;
-        else if (typeof path==="string" && /^기록실\/[^/]+\.md$/i.test(path)) this.changes.add(path);
+        if (path==="기록실" || (event==="rename" && Array.isArray(file.children))) this.full=true;
+        else if (typeof path==="string" && validPath(path)) this.changes.add(path);
       }
       if ((this.full || this.changes.size || this.sourcesDirty) && !this.timer && (this.views.size || this.desks.size))
         this.timer=setTimeout(()=>this.reload(),32);
@@ -157,7 +164,7 @@ module.exports = class Studio extends Plugin {
       if(this.stopped || !window.requestIdleCallback)return;
       const id=window.requestIdleCallback(()=>{
         if(this.stopped || this.loading || this.ready || this.failed)return;
-        const files=this.app.vault.getAbstractFileByPath("기록실")?.children;
+        const files=this.app.vault.getMarkdownFiles?.() || this.app.vault.getAbstractFileByPath("기록실")?.children;
         if(files?.length>=200 && files.length<=10000 &&
           files.reduce((n,f)=>n+(f.stat?.size||0),0)<=32*1024*1024)void this.reload();
       });
@@ -269,6 +276,31 @@ module.exports = class Studio extends Plugin {
     return modal;
   }
   pick(collection="",filter={}) { new (require("./forms").Picker)(this,t=>this.edit(inherit(this.capture("",t.id,collection),filter))).open(); }
+  async applyForm(file,type) {
+    if (!file || file.extension!=="md" || this.app.vault.getAbstractFileByPath(file.path)!==file)
+      return new Notice("원본 파일을 다시 선택하세요.");
+    const existing=await this.store.read(file);
+    if (existing) {
+      new Notice("이미 기록실 양식이 적용된 노트입니다.");
+      return this.edit(existing);
+    }
+    if (!type) return new (require("./forms").Picker)(this,t=>this.applyForm(file,t)).open();
+    try {
+      this.ensureWritable();
+      const saved=await this.store.adopt(file,{
+        type:type.id,
+        title:file.basename,
+        fields:presetFields(type)
+      },()=>this.ensureWritable());
+      this.rows=this.rows.filter(r=>r.path!==saved.path);
+      this.rows.unshift(saved);
+      this.redraw();
+      new Notice("양식을 적용했습니다. 본문은 편집기에서 바로 작성할 수 있습니다.");
+      return this.edit(saved);
+    } catch(e) {
+      new Notice(e.message);
+    }
+  }
   linkedRecord(file,type) {
     if(!type) return new (require("./forms").Picker)(this,t=>this.linkedRecord(file,t)).open();
     if(this.app.vault.getAbstractFileByPath(file.path)!==file) return new Notice("원본 파일을 다시 선택하세요.");

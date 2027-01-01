@@ -228,6 +228,10 @@ button.rs-more { margin: 10px auto; }
 .rs-studio .rs-guide summary { cursor: pointer; font-weight: 560; color: var(--text-normal); }
 .rs-studio .rs-guide ul { margin: 6px 0 0; padding-left: 16px; line-height: 1.55; }
 .rs-studio .rs-guide li { overflow-wrap: anywhere; }
+.modal.rs-dialog.rs-writing { width: min(820px,94vw); }
+.rs-writing textarea.rs-body { min-height: 220px; line-height: 1.75; font-size: 15px; }
+.rs-dialog textarea.rs-body { max-height: 55vh; }
+.rs-dialog .rs-top-open { margin-left: auto; }
 .modal.rs-guide-modal { width: min(700px,94vw); }
 .rs-guide-tabs { gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
 .rs-guide-body { max-height: 60vh; }

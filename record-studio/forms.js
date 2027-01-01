@@ -107,6 +107,7 @@ class Edit extends Modal {
     const { p, row, contentEl: root } = this;
     this.modalEl.addClass("rs-dialog");
     const type = p.kind(row.type);
+    this.modalEl.toggleClass("rs-writing", Boolean(type.writing));
     const presets=this.defaults[type.id] ||= (row.path && this.initialType===type.id ? {} : presetFields(type));
     this.setTitle(row.path ? "기록 편집" : "새 기록");
     this.conflict=root.createDiv({cls:"rs-conflict",attr:{role:"status"}});
@@ -138,6 +139,15 @@ class Edit extends Modal {
     this.starred = row.starred;
     star.addClass("rs-star");
     star.ariaPressed = String(row.starred);
+    if (row.path) {
+      action(top,"file-text","편집기에서 쓰기",async()=>{
+        if (this.dirty) {
+          await this.submit();
+          if (!this.discard) return;
+        } else this.close();
+        p.openNote(row.path);
+      },"편집기에서 쓰기").addClass("rs-top-open");
+    }
     this.titleInput = root.createEl("textarea", { cls:"rs-title", attr:{ rows:"1","aria-label":"제목", placeholder:"제목" } });
     const fitTitle=()=>{
       if(typeof CSS!=="undefined" && CSS.supports("field-sizing","content")) return;
@@ -165,6 +175,12 @@ class Edit extends Modal {
     this.body = root.createEl("textarea", { cls:"rs-body", attr:{ "aria-label":"본문", placeholder:"내용을 자유롭게 적어 보세요." } });
     this.body.value = row.body;
     this.originalBody=this.body.value;
+    const fitBody=()=>{
+      this.body.style.height="auto";
+      this.body.style.height=Math.max(type.writing?220:96,Math.min(this.body.scrollHeight+4,Math.round(window.innerHeight*0.52)))+"px";
+    };
+    this.body.addEventListener("input",fitBody);
+    requestAnimationFrame(fitBody);
     require("./block-view").toolbar(this,root);
     this.origin=root.createDiv("rs-source");
     this.details=details(this,root);
@@ -269,7 +285,8 @@ class Edit extends Modal {
         count.textContent = "본문·원고 "+Array.from(text).length+"자 · 공백 제외 "+Array.from(text.replace(/\s/g,"")).length+"자";
       };
       update();
-      this.body.oninput = grid.oninput = update;
+      this.body.addEventListener("input",update);
+      grid.addEventListener("input",update);
     }
     this.tag = field(grid,{ label:"태그", placeholder:"쉼표 또는 공백으로 구분" },row.tags.join(", "));
     this.review = field(grid,{ label:"다시 볼 날짜", type:"date" }, row.review);

@@ -159,7 +159,7 @@ Open **Forms & syntax guide** anytime from the book icon in the Record Studio he
 
 - **Field types & defaults**: `text`, `long` (multiline), `date` (default `today` or `YYYY-MM-DD`), `number` (numeric defaults only), `url` (`http://` or `https://`), and `select` (comma-separated options; default must match an option).
 - **Form JSON packs**: top-level `{"version": 1, "types": [...]}`, `id` starting with `user-` (lowercase letters, digits, hyphens), up to `1 MiB` / `100` forms per pack and `100` fields per form.
-- **Record files (`기록실/*.md`)**: edit the Markdown body below `---` freely, but keep the `record-studio: 1` JSON-literal frontmatter and two-space `fields:` block intact by editing field values inside Record Studio.
+- **Record files (`*.md`)**: right-click any Markdown note anywhere in your vault → **Apply Record Studio form here** to keep its original folder, Markdown body, and existing YAML properties intact while tracking it in Record Studio. Write long-form notes like poetry or lectures directly in Obsidian's Markdown editor via **Write in editor** on any card or modal. New quick notes still default to `기록실/`.
 
 ## Upgrade and troubleshoot
 

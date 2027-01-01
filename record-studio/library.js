@@ -527,6 +527,7 @@ class Library extends ItemView {
     main.setAttribute("aria-description",[...meta.children,...copy.children].filter(node=>!node.matches(".rs-kind,strong")).map(node=>node.textContent).join(" · "));
     const side = strip(line,"rs-side");
     if (!this.filter.chronological) side.createSpan({text:localDay(0,row.updated).slice(5),attr:{title:"수정일"}});
+    action(side,"file-text","노트 편집기에서 열기",()=>p.openNote(row.path)).addClass("rs-secondary");
     action(side,"network","연결 탐색",()=>p.openExplorer(row.path)).addClass("rs-secondary");
     if(active(p)) action(side,"calendar-plus","플래너에 연결",()=>connectRow(p,row)).addClass("rs-secondary");
     const star = action(side,"star","즐겨찾기",async () => {
