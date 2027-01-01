@@ -1,16 +1,12 @@
 const { Plugin, Notice } = require("obsidian");
 const { motionModes } = require("./ui");
 const { RecordStore, enqueue, whenIdle } = require("./store");
-const { preferences,settingsPatch,afterSave } = require("./preferences");
+const { preferences,recoverPreferences,settingsPatch,afterSave } = require("./preferences");
 const {Recovery}=require("./recovery");
-const {RecoveryDialog}=require("./recovery-dialog");
+
 const { inherit } = require("./context");
 const { templates, extensions } = require("./templates");
-const { capture, presetFields, initialFilter, catalogOrder } = require("./model");
-const { Edit, Picker, LinkPicker } = require("./forms");
-const { Manager, Builder } = require("./studio");
-const { VIEW, Library } = require("./library");
-const { EXPLORE, Explorer } = require("./explorer");
+const { VIEW, EXPLORE, capture, presetFields, initialFilter, catalogOrder } = require("./model");
 const { registerPlanner } = require("./planner");
 const { enhance } = require("./specialties");
 const {observe,attach,linkFor,inspect}=require("./links");
@@ -33,16 +29,17 @@ module.exports = class Studio extends Plugin {
     });
     this.managers = new Set();
     this.commandsByKind = new Map();
+    this.commandsByTool = new Map();
     this.store = new RecordStore(this.app.vault);
     this.rows = [];
     this.changes = new Set();
     try {
-      this.loadedData=await this.loadData();
+      this.loadedData=await this.readSettings();
       this.prefs=preferences(this.loadedData,builtins);
     }
     catch {
       this.settingsBlocked=true;
-      this.prefs=preferences(null,builtins);
+      this.prefs=recoverPreferences(this.loadedData,builtins);
       new Notice("기록실 설정을 읽지 못했습니다. 덮어쓰기를 막기 위해 읽기 전용으로 열었습니다. data.json을 확인하고 플러그인을 다시 켜세요.",12000);
     }
     const documents=new Set([document]);
@@ -68,16 +65,24 @@ module.exports = class Studio extends Plugin {
     this.syncMotion();
     this.catalog();
     registerPlanner(this);
-    this.registerView(VIEW, leaf => new Library(leaf,this));
-    this.registerView(EXPLORE, leaf => new Explorer(leaf,this));
+    require("./stats-view").registerStats(this);
+    require("./insight-view").registerInsights(this);
+    require("./reminder-view").registerReminders(this);
+    require("./activity-view").registerActivity(this);
+    this.registerView(VIEW, leaf => new (require("./library").Library)(leaf,this));
+    this.registerView(EXPLORE, leaf => new (require("./explorer").Explorer)(leaf,this));
     this.addRibbonIcon("folder-search","연결 탐색기",()=>this.openExplorer());
     this.addRibbonIcon("library","기록실 열기",()=>this.open());
     const command = (id,name,callback) => this.addCommand({id,name,callback});
     command("open","기록실 열기",()=>this.open());
+    require("./block-view").register(this);
     command("lab","분야 작업대 열기",async()=>{
       await this.reload();
       if(!this.stopped && !this.failed)require("./lab-view").openLab(this,this.rows);
     });
+    command("tools","분야 도구 모음",()=>require("./lab-tool-view").openTools(this));
+    command("new-tool","새 도구 만들기",()=>require("./lab-tool-view").openTools(this,null,"",true));
+    this.syncToolCommands();
     command("explorer","연결 탐색기 열기",()=>this.openExplorer());
     command("neighbors","현재 노트의 연결 탐색",()=>this.openExplorer(this.app.workspace.getActiveFile()?.path));
     command("destination","여행지 기록",()=>this.edit(this.capture("","destination")));
@@ -88,8 +93,8 @@ module.exports = class Studio extends Plugin {
     }));
     command("new","빠른 메모",()=>this.edit(capture("")));
     command("pick","양식을 골라 기록",()=>this.pick());
-    command("build","내 양식 만들기",()=>new Builder(this).open());
-    command("manager","양식 관리",()=>new Manager(this).open());
+    command("build","내 양식 만들기",()=>new (require("./studio").Builder)(this).open());
+    command("manager","양식 관리",()=>new (require("./studio").Manager)(this).open());
     command("audit-sources","출처 점검",async()=>{
       const library=await this.open();
       this.sourcesDirty=true;
@@ -115,7 +120,7 @@ module.exports = class Studio extends Plugin {
     this.addCommand({id:"clip", name:"선택문과 출처 기록", editorCallback:fromSelection});
     this.addCommand({id:"insert-link",name:"기록 링크 삽입",editorCallback:async(editor,view)=>{
       if (!view.file) return;
-      const picker=new LinkPicker(this,editor,view.file);
+      const picker=new (require("./forms").LinkPicker)(this,editor,view.file);
       await this.reload();
       if(this.failed || this.stopped) return;
       picker.open();
@@ -158,6 +163,20 @@ module.exports = class Studio extends Plugin {
       this.register(()=>window.cancelIdleCallback(id));
     });
   }
+  syncToolCommands() {
+    const tools=this.prefs.tools||[];
+    for(const [id,name] of this.commandsByTool){
+      if(tools.some(t=>t.id===id&&t.name===name))continue;
+      this.removeCommand("run-"+id);
+      this.commandsByTool.delete(id);
+    }
+    for(const {id,name} of tools){
+      if(this.commandsByTool.has(id))continue;
+      this.addCommand({id:"run-"+id,name:"내 도구 · "+name,
+        callback:()=>require("./lab-tool-view").openTools(this,null,"",false,id)});
+      this.commandsByTool.set(id,name);
+    }
+  }
   catalog() {
     this.types = catalogOrder([...builtins,...this.prefs.custom],this.prefs.pins);
     this.byId = new Map(this.types.map(t=>[t.id,t]));
@@ -182,26 +201,35 @@ module.exports = class Studio extends Plugin {
     if(this.settingsBlocked) throw Error("읽기 전용입니다. 기록실 data.json을 복구한 뒤 다시 켜세요.");
     if(this.stopped) throw Error("기록실이 종료되었습니다. 다시 열어 주세요.");
   }
+  async readSettings() {
+    const raw=await this.loadData();
+    // Obsidian may also return null for an existing but unreadable file.
+    if(raw==null && this.manifest?.dir && await this.app.vault.adapter.exists(this.manifest.dir+"/data.json"))
+      throw Error("기록실 설정 형식이 잘못됐습니다.");
+    return raw;
+  }
   get preferenceQueue() {return whenIdle(this);}
   update(patch) {
     return enqueue(this,async()=>{
       this.ensureWritable();
       const values = typeof patch==="function" ? patch(this.prefs) : patch;
       if(!values) return;
-      const raw=await this.loadData();
+      const raw=await this.readSettings();
       if(this.loadedData!=null && raw==null) throw Error("설정 파일이 사라져 저장을 중단했습니다.");
       const external=JSON.stringify(raw)!==JSON.stringify(this.loadedData);
       const remote=external ? preferences(raw,builtins) : this.prefs;
       const next=settingsPatch(this.prefs,remote,values);
+      preferences(next,builtins);
       this.ensureWritable();
       await this.saveData(next);
-      if(JSON.stringify(await this.loadData())!==JSON.stringify(next))
+      if(JSON.stringify(await this.readSettings())!==JSON.stringify(next))
         throw Error("저장 중 설정이 다시 변경됐습니다. 기록실을 다시 켜서 확인하세요.");
       this.loadedData=next;
       const motionChanged=this.prefs.motion!==next.motion;
       this.prefs=next;
       if(motionChanged) this.syncMotion();
       if (values.custom || values.pins || external) this.catalog();
+      if(values.tools || external)this.syncToolCommands();
       this.redraw();
       for (const manager of this.managers) this.refreshView(manager);
     });
@@ -219,7 +247,7 @@ module.exports = class Studio extends Plugin {
   }
   get draft() { return this.drafts.at(-1); }
   recoveryDialog() {
-    const dialog=new RecoveryDialog(this);
+    const dialog=new (require("./recovery-dialog").RecoveryDialog)(this);
     dialog.open();
     return dialog;
   }
@@ -231,7 +259,7 @@ module.exports = class Studio extends Plugin {
     return modal;
   }
   edit(row,dirty=false,openContext=false) {
-    const modal = new Edit(this,row,document.activeElement);
+    const modal = new (require("./forms").Edit)(this,row,document.activeElement);
     modal.dirty = dirty;
     modal.openContext = openContext;
     modal.open();
@@ -239,9 +267,9 @@ module.exports = class Studio extends Plugin {
     if(dirty) modal.checkpoint();
     return modal;
   }
-  pick(collection="",filter={}) { new Picker(this,t=>this.edit(inherit(this.capture("",t.id,collection),filter))).open(); }
+  pick(collection="",filter={}) { new (require("./forms").Picker)(this,t=>this.edit(inherit(this.capture("",t.id,collection),filter))).open(); }
   linkedRecord(file,type) {
-    if(!type) return new Picker(this,t=>this.linkedRecord(file,t)).open();
+    if(!type) return new (require("./forms").Picker)(this,t=>this.linkedRecord(file,t)).open();
     if(this.app.vault.getAbstractFileByPath(file.path)!==file) return new Notice("원본 파일을 다시 선택하세요.");
     const row=this.capture("",type.id);
     row.title=file.basename+" · "+type.name;

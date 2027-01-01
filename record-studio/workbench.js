@@ -32,10 +32,10 @@ const parameters={
   recipe:["목표 인분",4],restaurant:["방문 인원",2],activity:["참여 인원",2],
   reading:["전체 쪽수",null],dataset:["처리 전 행 수",null],"performance-practice":["목표 BPM",null]
 };
-const deadlines={certification:"exam-date","paper-writing":"deadline",job:"deadline",maintenance:"next",
+const deadlines={"medical-history":"next","skill-goal":"due","skill-session":"detail-retry",certification:"exam-date","paper-writing":"deadline",job:"deadline",maintenance:"next",
   consulting:"follow-up",activity:"planned",loan:"due","trip-plan":"departure"};
 const number=value=>value!=="" && value!=null && Number.isFinite(+value) && +value>=0 && +value<=1e12?+value:null;
-const fmt=n=>n.toLocaleString("ko-KR",{maximumFractionDigits:3});
+const fmt=require("./metrics").digits(3);
 const diff=(a,b)=>(Date.parse(a)-Date.parse(b))/86400000;
 function scale(ingredients,ratio) {
   // Only scale one unambiguous mass/volume/count per line. Never scale temperatures or time.
@@ -48,6 +48,8 @@ function scale(ingredients,ratio) {
 }
 function insights(id,f,param,today=localDay()) {
   const out=[];
+  const summary=require("./wellness").insight(id,f);
+  if(summary)out.push(summary);
   const n=number(param),whole=Number.isInteger(n) && n>0;
   const due=Object.hasOwn(deadlines,id) && f[deadlines[id]];
   const returned=id==="loan" && isDate(f.returned);

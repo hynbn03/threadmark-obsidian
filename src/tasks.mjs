@@ -1,7 +1,8 @@
 import { UNCATEGORIZED_AREA, DATE_PATTERN, TIME_RANGE_CAPTURE_PATTERN, SCHEDULED_PATTERN, BLOCK_ID_PATTERN, DUE_PATTERN, TASK_LINE_PATTERN } from "./config.mjs";
 import { formatTagLabel } from "./areas.mjs";
 import { normalizeRenderedText, escapeRegExp } from "./text.mjs";
-import { parseTimeToMinutes } from "./time.mjs";
+import { formatTimeRange, parseTimeToMinutes, taskClock } from "./time.mjs";
+import { mapTaskText, taskComments, taskSurface } from "./task-text.mjs";
 
 export function formatLocalDate(date) {
   return [
@@ -20,7 +21,7 @@ export function shiftDate(day, delta) {
 export function convertLine(line, date, settings, markerTags) {
   const marked = TASK_LINE_PATTERN.test(line) && markerTags.some(tag => hasTag(line, tag));
   if (!marked) return { changed: false, text: line };
-  const scheduled = SCHEDULED_PATTERN.test(line);
+  const scheduled = SCHEDULED_PATTERN.test(taskSurface(line));
   let text = settings.removeMarkerTags ? removeMarkerTags(line, markerTags) : line;
   if (!scheduled || settings.removeMarkerTags) text = normalizeTaskSpaces(text);
   if (!scheduled) text = appendScheduledDate(text, date, settings.scheduledMarker);
@@ -33,17 +34,17 @@ export function normalizeDuplicateTitle(title) {
     .toLocaleLowerCase();
 }
 
-export function parsePlannerSummary(rawText) {
-  let text = normalizeRenderedText(rawText);
+export function parsePlannerSummary(rawText, surface = taskSurface(rawText)) {
+  const text = normalizeRenderedText(surface);
   const timeMatch = text.match(TIME_RANGE_CAPTURE_PATTERN);
   const dueMatch = text.match(/📅\s*(\d{4}[-–—]\d{2}[-–—]\d{2})/);
-  const areaMatch = text.match(/#area\/[^\s#]+/);
+  const areaMatch = text.match(/#area\/[^\s#\uFFFC]+/);
 
   const time = timeMatch ? timeMatch[0].replace(/\s*[-–—]\s*/, " - ") : "";
   const area = areaMatch ? formatTagLabel(areaMatch[0].replace(/^#area\//, "")) : "";
   const dueDate = dueMatch ? dueMatch[1].replace(/[–—]/g, "-") : "";
 
-  text = text
+  const title = mapTaskText(rawText, part => part
     .replace(/^\s*[-*+]\s+\[[^\]]?\]\s*/, "")
     .replace(/\b\d{1,2}:\d{2}\s*[-–—]\s*\d{1,2}:\d{2}\b/g, "")
     .replace(/#(?:task|today|timeline)\b/g, "")
@@ -52,41 +53,62 @@ export function parsePlannerSummary(rawText) {
     .replace(/\[(?:scheduled|start|due)::\s*\d{4}-\d{2}-\d{2}\]/gi, "")
     .replace(/\((?:scheduled|start|due)::\s*\d{4}-\d{2}-\d{2}\)/gi, "")
     .replace(/\b\d{4}[-–—]\d{2}[-–—]\d{2}\b/g, "")
-    .replace(/[🔼🔺⏫⬆️🔽⏬]/gu, "")
-    .replace(/\s+/g, " ")
-    .trim();
+    .replace(/[🔼🔺⏫⬆️🔽⏬]/gu, ""), surface);
 
-  return { area, dueDate, time, title: text };
+  return { area, dueDate, time, title: normalizeRenderedText(visibleTaskText(title)) };
+}
+
+export function visibleTaskText(line) {
+  return /%%|<!--/.test(line) ? visibleParts(line).map(part => part.text).join(" ") : line;
+}
+
+// Keep hidden annotations out of both previews and editable title ranges.
+function visibleParts(line) {
+  const result = [];
+  let from = 0;
+  for (const { start, end } of taskComments(line)) {
+    result.push({ from, text: line.slice(from, start) });
+    from = end;
+  }
+  result.push({ from, text: line.slice(from) });
+  return result;
 }
 
 // Record editable spans in the source, not in the lossy display summary.
 export function parseEditableTask(line, settings) {
   const prefix = line.match(TASK_LINE_PATTERN)?.[0] || "";
+  const surface = taskSurface(line);
+  const clock = taskClock(line, surface);
+  const implicitEnd = clock.single && clock.start !== null;
   const spans = [];
   const values = { area: UNCATEGORIZED_AREA, dueDate: "", timeRange: "", title: "", topic: "" };
   const due = escapeRegExp(settings.dueMarker || "📅");
   const scheduled = escapeRegExp(settings.scheduledMarker || "⏳");
   const tokens = new RegExp([
-    "(?<area>#area/\\S+)", "(?<topic>#topic/\\S+)",
-    "(?<timeRange>\\d{1,2}[:.]\\d{2}\\s*[-–—]\\s*\\d{1,2}[:.]\\d{2})",
+    "(?<area>#area/[^\\s#\\uFFFC]+)", "(?<topic>#topic/[^\\s#\\uFFFC]+)",
+    implicitEnd ? "(?<timeRange>\\d{1,2}:\\d{2})(?=\\s|$)" : "(?<timeRange>\\d{1,2}[:.]\\d{2}\\s*[-–—]\\s*\\d{1,2}[:.]\\d{2})",
     `(?<dueDate>(?:${due}|📅)\\s*\\d{4}-\\d{2}-\\d{2})`,
     `(?:${scheduled}|⏳|🛫|➕|✅|❌)\\s*\\d{4}-\\d{2}-\\d{2}`,
-    "#\\S+|\\^[\\w-]+|[🔺⏫🔼🔽⏬⬆⬇]\\uFE0F?",
-    "🔁\\s*[^#^🔺⏫🔼🔽⏬⏳📅🛫➕✅❌🆔⛔📆\\[\\(]+",
+    "#[^\\s\\uFFFC]+|\\^[\\w-]+|[🔺⏫🔼🔽⏬⬆⬇]\\uFE0F?",
+    "🔁\\s*[^#^🔺⏫🔼🔽⏬⏳📅🛫➕✅❌🆔⛔📆\\[\\(\\uFFFC]+",
     "(?:🆔|⛔)\\s*[\\w,-]+|\\[[^\\]]+::[^\\]]*\\]|\\([^)]+::[^)]*\\)",
   ].map((part) => `(?:${part})`).join("|"), "gu");
   const titles = [];
   function addTitle(start, end) {
-    const part = line.slice(start, end);
-    const text = part.trim();
-    if (!text) return;
-    const from = start + part.indexOf(text);
-    spans.push({ key: "title", from, to: from + text.length });
-    titles.push(text);
+    for (const part of visibleParts(line.slice(start, end))) {
+      const text = part.text.trim();
+      if (!text) continue;
+      const from = start + part.from + part.text.indexOf(text);
+      spans.push({ key: "title", from, to: from + text.length });
+      titles.push(text);
+    }
   }
   let cursor = prefix.length;
   tokens.lastIndex = cursor;
-  for (const match of line.matchAll(tokens)) {
+  for (const match of surface.matchAll(tokens)) {
+    // A field like [project:: [[Work]]] owns its masked value. Only the
+    // surrounding text is an editable title.
+    if (implicitEnd && match.groups.timeRange && values.timeRange) continue;
     if (match.index > cursor && !/\s/.test(line[match.index - 1])) continue;
     addTitle(cursor, match.index);
     const key = Object.keys(match.groups).find((name) => match.groups[name]);
@@ -94,7 +116,7 @@ export function parseEditableTask(line, settings) {
     cursor = match.index + text.length;
     if (!key || spans.some((span) => span.key === key)) continue;
     spans.push({ key, from: match.index, to: cursor });
-    if (key === "timeRange") values[key] = text;
+    if (key === "timeRange") values[key] = implicitEnd ? formatTimeRange(clock.start, clock.end) : text;
     else if (key === "dueDate") values[key] = text.slice(-10);
     else values[key] = text.slice(text.indexOf("/") + 1);
   }
@@ -104,7 +126,7 @@ export function parseEditableTask(line, settings) {
 }
 
 export function getDateFromTaskLine(line) {
-  const match = String(line || "").match(DATE_PATTERN);
+  const match = taskSurface(String(line || "")).match(DATE_PATTERN);
   return match ? match[0] : "";
 }
 
@@ -119,6 +141,7 @@ function taskFields({ title, area, topic, timeRange, dueDate }, { dueMarker }) {
 }
 
 export function editTaskFields(line, { spans, values, prefix }, next, settings) {
+  const trailing = line.slice(Math.max(prefix.length, line.trimEnd().length));
   const replacements = taskFields(next, settings);
   const edits = [];
   const additions = [];
@@ -137,38 +160,39 @@ export function editTaskFields(line, { spans, values, prefix }, next, settings) 
     const offset = prefix.length + (body.match(/^#task\s+/)?.[0].length || 0);
     line = line.slice(0, offset).trimEnd() + " " + additions.join(" ") + " " + line.slice(offset);
   }
-  return line.trimEnd();
+  return line.trimEnd() + trailing;
 }
 
 const tagPattern = (tag, flags) => new RegExp("(^|\\s)" + escapeRegExp(tag) + "(?=\\s|$)", flags);
 
 export function hasTag(line, tag) {
-  return tagPattern(tag).test(line);
+  return tagPattern(tag).test(taskSurface(line));
 }
 
-export const hasPlannerTag = line => /(?:^|\s)#(?:task|today|timeline)(?=\s|$)/.test(line);
+export const hasPlannerTag = (line, surface = taskSurface(line)) => /(?:^|\s)#(?:task|today|timeline)(?=\s|$)/.test(surface);
 
 export function removeMarkerTags(line, markerTags) {
-  return markerTags.reduce((text, tag) => text.replace(tagPattern(tag, "g"), "$1"), line);
+  return mapTaskText(line, part => markerTags.reduce((text, tag) => text.replace(tagPattern(tag, "g"), "$1"), part));
 }
 
 export function normalizeTaskSpaces(line) {
   const leading = line.match(/^\s*/)?.[0] || "";
   const rest = line.slice(leading.length);
-  return `${leading}${rest.replace(/[ \t]{2,}/g, " ").trimEnd()}`;
+  return leading + mapTaskText(rest, part => part.replace(/[ \t]{2,}/g, " ")).trimEnd();
 }
 
 // A start date is a fallback for display, not a scheduled date to overwrite.
 export const scheduledField = /(?:⏳\s*|[\[(]scheduled::\s*)(\d{4}-\d{2}-\d{2})/i;
 
 export function rescheduleTask(line, date) {
-  const field = line.match(scheduledField);
+  const surface = taskSurface(line);
+  const field = surface.match(scheduledField);
   if (!field) {
     const trailing = line.match(/[ \t]*$/)[0];
     return appendScheduledDate(line.trimEnd(), date, "⏳") + trailing;
   }
   const end = field.index + field[0].length;
-  if (scheduledField.test(line.slice(end))) return null;
+  if (scheduledField.test(surface.slice(end))) return null;
   return line.slice(0, end - field[1].length) + date + line.slice(end);
 }
 
@@ -177,7 +201,7 @@ export function appendScheduledDate(line, date, marker) {
   const blockId = blockMatch ? blockMatch[0] : "";
   let body = blockMatch ? line.slice(0, blockMatch.index) : line;
 
-  const dueMatch = body.match(DUE_PATTERN);
+  const dueMatch = taskSurface(body).match(DUE_PATTERN);
   if (dueMatch) {
     return `${body.slice(0, dueMatch.index).trimEnd()} ${marker} ${date}${body.slice(dueMatch.index)}${blockId}`;
   }

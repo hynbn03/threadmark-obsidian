@@ -1,9 +1,10 @@
 const {SuggestModal,Notice}=require("obsidian");
 const {pathMatcher,localDay}=require("./model");
 const {related}=require("./related");
-const { strip, action,field}=require("./ui");
+const {strip,action,field,fillText,controlText}=require("./ui");
 const {extras}=require("./context");
 const {normalizePlace,contextOf}=require("./facets");
+const {clockField,readClock}=require("./clock");
 const {placeFor,openPlace}=require("./places");
 
 const {linkFor}=require("./links");
@@ -74,7 +75,7 @@ function details(edit,root) {
     const box=attrs.createDiv("rs-attr");
     const input=(name,v)=>box.createEl("input",{attr:{"aria-label":name,placeholder:name,type:"text",value:v}});
     const key=input("항목 이름",label);
-    if(/[\r\n]/.test(value)) box.createEl("textarea",{attr:{"aria-label":"값",rows:3}}).value=value;
+    if(/[\r\n]/.test(value)) fillText(box.createEl("textarea",{attr:{"aria-label":"값",rows:3}}),value);
     else input("값",value);
     action(box,"minus","항목 제거",()=>{box.remove();edit.dirty=true;more.focus();});
     return key;
@@ -114,11 +115,12 @@ function details(edit,root) {
     button.ariaExpanded = String(open);
     if (open) fields.where.focus();
   }
-  for (const [key,label,kind,placeholder] of [
-    ["when","일정 날짜","date"],["time","시각","time"],["where","장소","text","한국/강원/강릉"]
-  ]) {
-    const el=fields[key]=field(zone,{label,type:kind,placeholder},context[key]);
-    el.ariaLabel = label;
+  fields.when=field(zone,{label:"일정 날짜",type:"date"},context.when);
+  fields.when.ariaLabel="일정 날짜";
+  fields.time=clockField(zone,"시각",context.time,edit);
+  fields.where=field(zone,{label:"장소",type:"text",placeholder:"한국/강원/강릉"},context.where);
+  fields.where.ariaLabel="장소";
+  for(const [key,el] of Object.entries(fields)){
     if (Object.hasOwn(row.fields,"$"+key)) custom.add(key);
     el.oninput=()=>custom.add(key);
   }
@@ -130,10 +132,13 @@ function details(edit,root) {
   },label);
   function sync() {
     const from=contextOf({fields:Object.fromEntries(edit.inputs.map(([key,el])=>[key,el.value]))},type);
-    for(const key of Object.keys(fields)) if (!custom.has(key)) fields[key].value=from[key] || "";
+    for(const key of Object.keys(fields)) if (!custom.has(key)) {
+      if(key==="time")fields.time.setClock(from.time||"");
+      else fields[key].value=from[key]||"";
+    }
   }
   action(choices,"rotate-ccw","양식의 날짜와 장소로 복원",()=>{
-    custom.clear();sync();edit.dirty=true;
+    custom.clear();sync();fields.time.removeAttribute("aria-invalid");edit.dirty=true;
   });
   let geo=row.fields.$geo,linked=!!row.fields.$eventRef;
   const pin=action(choices,"map-pin","지도 검색과 핀 지정",()=>{
@@ -175,19 +180,21 @@ function details(edit,root) {
   }
   for (const [label,value] of entries||[]) add(label,value);
   show(row.type==="destination" || !!context.where || custom.size>0 || !!edit.openContext || !!geo || linked);
-  return {bar,sync,show,collect(base) {
+  return {bar,zone,sync,show,collect(base) {
     const out={...base};
     if(geo) out.$geo=geo;
     else if(geo==="") delete out.$geo;
     if(!linked){delete out.$eventRef;delete out.$eventDay;}
     for(const key of Object.keys(fields)) {
       if (!custom.has(key)) delete out["$"+key];
-      else out["$"+key]=key==="where"?normalizePlace(fields.where.value):fields[key].value;
+      else out["$"+key]=key==="where"?normalizePlace(fields.where.value):key==="time"?readClock(fields.time.value):fields.when.value;
     }
     if (entries) {
-      const pairs=Array.from(attrs.children,b=>[b.children[0].value.trim(),b.children[1].value]).filter(([k,v])=>k||v);
-      if (pairs.length) out.$extra=JSON.stringify(pairs);
-      else delete out.$extra;
+      const pairs=Array.from(attrs.children,b=>[b.children[0].value.trim(),controlText(b.children[1])]).filter(([k,v])=>k||v);
+      if (pairs.length!==entries.length || pairs.some(([k,v],i)=>k!==entries[i][0] || v!==entries[i][1])) {
+        if (pairs.length) out.$extra=JSON.stringify(pairs);
+        else delete out.$extra;
+      }
     }
     return out;
   }};

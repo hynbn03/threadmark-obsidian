@@ -52,7 +52,7 @@ export class Calendars {
     p.scheduleReaderV1 = scheduleReader(this);
     p.register(() => {
       delete p.scheduleReaderV1;
-      this.invalidate();
+      this.invalidate(true);
       this.listeners.clear();
     });
     p.addCommand({ id: "refresh-calendars", name: "외부 캘린더 새로고침", callback: () => this.refreshWithNotice() });
@@ -160,14 +160,14 @@ export class Calendars {
     return rows;
   }
 
-  invalidate() {
+  invalidate(clear = false) {
     for (const fn of this.listeners) {
-      try { fn(); } catch { /* An optional reader must not block the planner. */ }
+      try { fn(clear); } catch { /* An optional reader must not block the planner. */ }
     }
   }
 
-  changed() {
-    this.invalidate();
+  changed(clear = false) {
+    this.invalidate(clear);
     this.onStatus?.();
     for (const view of this.plugin.plannerViews) view.requestRender();
   }
@@ -186,19 +186,33 @@ export class Calendars {
       source.path = value;
     }
     this.sources.push(source);
-    await this.plugin.saveSettings();
+    if (!await this.plugin.saveSettings()) {
+      const index = this.sources.indexOf(source);
+      if (index >= 0) this.sources.splice(index, 1);
+      if (type === "google") this.plugin.app.secretStorage.setSecret(secretKey(id), "");
+      this.states.delete(id);
+      this.changed();
+      return false;
+    }
     this.refresh(source);
+    return true;
   }
 
   async update(source, remove = false) {
-    if (!this.sources.includes(source)) return;
-    if (remove) {
-      this.sources.splice(this.sources.indexOf(source), 1);
-      if (source.type === "google") this.plugin.app.secretStorage?.setSecret(secretKey(source.id), "");
+    const index = this.sources.indexOf(source);
+    if (index < 0) return false;
+    if (remove) this.sources.splice(index, 1);
+    if (!await this.plugin.saveSettings()) {
+      if (remove) this.sources.splice(index, 0, source);
+      else source.enabled = !source.enabled;
+      this.changed();
+      return false;
     }
+    // A failed unlink must leave both the existing feed and its local secret intact.
+    if (remove && source.type === "google") this.plugin.app.secretStorage?.setSecret(secretKey(source.id), "");
     if (!source.enabled || remove) this.states.delete(source.id);
     else this.refresh(source);
-    this.changed();
-    await this.plugin.saveSettings();
+    this.changed(!source.enabled || remove);
+    return true;
   }
 }

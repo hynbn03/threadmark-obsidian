@@ -12,8 +12,9 @@ const { inherit, extras } = require("./context");
 const { contextOf } = require("./facets");
 const { isDetail } = require("./specialties");
 const { sourceBody } = require("./links");
-const VIEW = "record-studio-library";
+const {VIEW}=require("./model");
 const mainButtons=".rs-open, tbody td:first-child button";
+const fieldOrder=new Intl.Collator("ko",{numeric:true});
 const {Shelf}=require("./tab-view");
 const {scopes,sorts,refine,eligible}=require("./tabs");
 function options(el,items) {
@@ -83,6 +84,7 @@ class Library extends ItemView {
       else agenda(p,date);
     },"달력");
     this.planner.addClass("rs-planner-open");
+    action(header,"bell","생활과 알림",()=>p.openReminders());
     action(header,"folder-search","연결 탐색기",()=>p.openExplorer());
     action(header,"sliders-horizontal","양식 관리",()=>new Manager(p).open(),"양식 관리").addClass("rs-manage");
     this.newRecord=action(header,"plus","양식을 골라 기록",()=>{
@@ -278,7 +280,7 @@ class Library extends ItemView {
     if (this.cache?.rows!==p.rows || this.cache.catalog!==p.types || this.cache.type!==filter.type || this.cache.key!==filter.property) {
       const fields = eligible(p.kind(filter.type));
       const values = filter.property ? [...new Set(p.rows.filter(r=>r.type===filter.type)
-        .map(r=>r.fields[filter.property]).filter(Boolean))].sort((a,b)=>a.localeCompare(b,"ko",{numeric:true})) : [];
+        .map(r=>r.fields[filter.property]).filter(Boolean))].sort(fieldOrder.compare) : [];
       fill(this.collection,"모든 태그",collections(p.rows).map(([tag,n])=>[tag,tag+" ("+n+")"]),filter.collection);
       fill(this.property,"모든 항목",fields.map(f=>[f.key,f.label]),filter.property);
       fill(this.value,"모든 값",values.map(v=>[v,v]),filter.value);
@@ -306,7 +308,7 @@ class Library extends ItemView {
     this.warningText.textContent="목록 제외 "+p.store.warnings.size+"건 · 원문 확인";
     this.resume.hidden = !p.draft;
     this.planner.dataset.connected=String(!!active(p));
-    this.resume.title = (p.drafts.length>1?"복구함":"초안 이어 쓰기")+" · "+p.drafts.length+"개";
+    this.resume.ariaLabel = this.resume.title = (p.drafts.length>1?"복구함":"초안 이어 쓰기")+" · "+p.drafts.length+"개";
     if (this.catalog !== p.types) {
       this.catalog = p.types;
       this.types.empty();
@@ -359,7 +361,8 @@ class Library extends ItemView {
     this.info.empty();
     if(p.settingsBlocked) this.info.createSpan({cls:"rs-issue",text:"설정 복구 필요 · 읽기 전용"});
     if(p.failed) action(this.info,"refresh-cw","기록 다시 읽기",()=>p.reload(),"다시 읽기");
-    this.info.createSpan({text:p.failed?"갱신 실패":p.ready ? rows.length+"개 기록" : "불러오는 중",attr:{role:"status"}});
+    const count=rows.length===1?"1개 기록":rows.length+"개 기록";
+    this.info.createSpan({text:p.failed?"갱신 실패":p.ready?count:"불러오는 중",attr:{role:"status"}});
     if (!filter.audit && this.memo.issues)
       action(this.info,"unlink","출처 점검",()=>this.change({...initialFilter(),audit:true}),"출처 점검");
     const context = [filter.audit && "출처 점검",filter.source,filter.collection && "#"+filter.collection,filter.value,...this.rules.map(r=>(r.exclude?"제외 ":"")+r.value)].filter(Boolean).join(" · ");
@@ -367,10 +370,16 @@ class Library extends ItemView {
     if (rows.length && filter.scope==="review")
       action(this.info,"play","복습 시작",()=>new Review(p,rows).open(),"복습 시작");
     if(rows.length)action(this.info,"panels-top-left","검색 결과로 분야 작업대 열기",()=>require("./lab-view").openLab(p,rows),"작업대").addClass("rs-lab-open");
+    action(this.info,"blocks","분야 도구 모음",()=>require("./lab-tool-view").openTools(p,rows,filter.type),"도구");
+    action(this.info,"chart-column","통계 열기",()=>p.openStats({...require("./stats").initial(),
+      types:filter.type?[filter.type]:[],paths:rows.length===p.rows.length&&!filter.type&&!filter.query?[]:rows.map(r=>r.path)}),"통계").disabled=!rows.length;
+    if(rows.some(r=>r.fields.$steps))action(this.info,"chart-no-axes-combined","검색 결과로 세부 비교",()=>{
+      p.openInsights({mode:"compare",period:"all",type:filter.type||undefined,scope:rows.map(r=>r.path)});
+    },"세부 비교").addClass("rs-compare-open");
     if (rows.length) action(this.info,"copy","검색 결과 전체를 Markdown으로 복사",async()=>{
       try {
         await navigator.clipboard.writeText(digest(rows,id=>p.kind(id)));
-        new Notice(rows.length+"개 기록을 복사했습니다.");
+        new Notice(rows.length===1?"1개 기록을 복사했습니다.":rows.length+"개 기록을 복사했습니다.");
       } catch { new Notice("클립보드에 접근할 수 없습니다."); }
     });
     if (filter.type || filter.query || filter.scope!=="all" || context || caption(filter) || filter.chronological)
@@ -535,6 +544,14 @@ class Library extends ItemView {
   menu(row,anchor) {
     const p=this.p, {menu,add,show}=actions(anchor);
     add("file-text","Markdown 열기",()=>p.openNote(row.path));
+    add("timer","활동 타이머",()=>p.openTimer(row));
+    if(require("./wellness").forms.includes(row.type)){
+      add("bell-plus","알림 추가",()=>{
+        const f=row.fields;
+        const start=row.type==="medical-history"?f.next:row.type==="skill-session"?f["detail-retry"]:row.type==="skill-goal"?f.due:null;
+        p.openReminders("manage",{type:row.type,start,time:f.scheduled});
+      });
+    }
     add("network","연결 탐색",()=>p.openExplorer(row.path));
     add("panels-top-left","분야 작업대에서 비교",()=>require("./lab-view").openLab(p,p.rows,row));
     const {when,where}=contextOf(row,p.kind(row.type));
@@ -557,6 +574,11 @@ class Library extends ItemView {
       fields:extra.map(([label])=>({label,type:"text"}))
     },true).open());
     add("copy-plus","복사해서 새 기록",()=>{
+      if(require("./wellness").isDose(row.type)){
+        const next=p.capture("",row.type);
+        next.fields.medicine=row.fields.medicine||"";
+        return p.edit(next);
+      }
       const {fields}=copyOf(row);
       p.edit({...capture("",row.type,row.source),fields,tags:[...row.tags],body:row.body});
     });

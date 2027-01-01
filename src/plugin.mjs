@@ -1,6 +1,8 @@
 import { listen, legacyRoot, legacyElements } from "./dom.mjs";
 import { commaList } from "./text.mjs";
-import { Plugin } from "obsidian";
+import { Notice, Plugin } from "obsidian";
+import { openSettingsStore } from "./settings-store.mjs";
+import { isValidPlannerDate } from "./tasks.mjs";
 import { plannerSettings, AREA_APPEARANCES, AREA_EMPHASES, UNCATEGORIZED_AREA, DATE_PATTERN, standaloneOnly } from "./config.mjs";
 import { UpdateLogModal, DayPlannerDebugModal } from "./dialogs.mjs";
 import { DailyPlannerCustomSettingTab } from "./settings.mjs";
@@ -21,6 +23,7 @@ import { registerWeek } from "./week.mjs";
 import { registerShortcuts } from "./editor-shortcuts.mjs";
 import { Calendars } from "./calendars.mjs";
 import { registerRepeats } from "./repeat-dialog.mjs";
+import { timeField } from "./time-field.mjs";
 import plannerFont from "pretendard/dist/web/variable/woff2/PretendardVariable.woff2";
 
 // Each Obsidian pop-out has its own FontFaceSet. Let the browser load the face on first use.
@@ -47,8 +50,14 @@ function registerPlannerFont(plugin) {
 
 export class DailyPlannerCustomPlugin extends Plugin {
   async onload() {
-    const saved = await this.loadData();
-    this.settings = plannerSettings(saved);
+    this.settingsStore = await openSettingsStore(this, message => {
+      this.settingsWarning = message;
+      this.settingsTab?.showWarning();
+      if (message) new Notice(message, 10000);
+    });
+    this.settings = plannerSettings(this.settingsStore.initial);
+    if (this.settingsStore.readOnly) this.settings.autoConvertMarkerTags = false;
+    this.timeField = timeField;
     registerPlannerFont(this);
     this.settings.timelineMinBlockMinutes = Math.max(
       30,
@@ -70,7 +79,7 @@ export class DailyPlannerCustomPlugin extends Plugin {
     this.lastNowAutoScrollAt = 0;
     this.nowAutoScrollSuppressedUntil = 0;
     this.suppressNextContextMenu = false;
-    registerPlanner(this, saved == null);
+    registerPlanner(this, this.settingsStore.firstInstall);
     registerWeek(this);
     registerRepeats(this);
     if (!Array.isArray(this.settings.calendars)) this.settings.calendars = [];
@@ -140,13 +149,19 @@ export class DailyPlannerCustomPlugin extends Plugin {
     this.addSettingTab(this.settingsTab);
   }
 
+  persistSettings() {
+    return this.settingsStore.save(this.settings);
+  }
+
   async saveSettings() {
     this.syncAreaCommands?.();
     this.updateTimelineStatus?.();
     for (const view of this.plannerViews) view.requestRender();
-    await this.saveData(this.settings);
+    try { await this.persistSettings(); }
+    catch { return false; }
     this.applyBodyClasses();
     this.scheduleEnhancePlanner();
+    return true;
   }
 
   applyBodyClasses(enabled = true) {
@@ -158,7 +173,8 @@ export class DailyPlannerCustomPlugin extends Plugin {
 
   getActiveDailyDate() {
     const file = this.app.workspace.getActiveFile();
-    return file?.basename.match(DATE_PATTERN)?.[0] ?? file?.path.match(DATE_PATTERN)?.[0] ?? null;
+    const day = file?.basename.match(DATE_PATTERN)?.[0] ?? file?.path.match(DATE_PATTERN)?.[0];
+    return isValidPlannerDate(day) ? day : null;
   }
 
   getMarkerTags() {
@@ -197,7 +213,7 @@ export class DailyPlannerCustomPlugin extends Plugin {
   }
 
   openUpdateLog() {
-    new UpdateLogModal(this.app, this, CHANGELOG).open();
+    new UpdateLogModal(this.app, this, typeof CHANGELOG === "function" ? CHANGELOG() : CHANGELOG).open();
   }
 
   openDayPlannerRefreshDebugReport() {

@@ -3,7 +3,11 @@ import { Modal, MarkdownRenderer, Notice, Setting, setIcon } from "obsidian";
 import { UNCATEGORIZED_AREA, TIME_RANGE_CAPTURE_PATTERN } from "./config.mjs";
 import { clockEnd, formatMinutes, formatTimeRange } from "./time.mjs";
 import { clockMinutes, durationField, timeField } from "./time-field.mjs";
-import { defaultArea, explicitArea, initialArea, rememberArea } from "./area-defaults.mjs";
+import { face } from "./clock-field.mjs";
+import { pastedRange } from "./clock.mjs";
+import { blockedInsertion } from "./source.mjs";
+import { openComment } from "./task-text.mjs";
+import { defaultArea, explicitArea, initialArea, rememberArea, withoutArea } from "./area-defaults.mjs";
 import { updatePluginAreaOption, normalizeAreaKey, applyAreaStyle } from "./areas.mjs";
 import { buildTaskLine, shiftDate, isValidTimeRange, isValidPlannerDate } from "./tasks.mjs";
 
@@ -307,7 +311,7 @@ export class PlannedTaskModal extends Modal {
       const from = clockMinutes(start.value);
       if (changed === start && from !== null && length !== null) {
         overflow = length === 1440 && from !== 0;
-        end.value = overflow ? "" : formatMinutes(clockEnd(from + length));
+        end.setClock(overflow ? "" : formatMinutes(clockEnd(from + length)));
       } else if (changed === end) {
         overflow = false;
         invalidLength = false;
@@ -320,8 +324,8 @@ export class PlannedTaskModal extends Modal {
       range.hidden = !this.withTime;
       warning.classList.toggle("is-next-day", valid && until < from);
       warning.textContent = !this.withTime ? "" : invalidLength ? "소요 시간은 1~1440분 사이의 정수로 입력하세요."
-        : overflow ? "24시간 일정은 00:00부터 24:00까지 지정하세요."
-        : valid && until < from ? "다음 날 " + formatMinutes(until) + " 종료"
+        : overflow ? "하루 일정은 자정부터 다음 자정까지 지정하세요."
+        : valid && until < from ? "다음 날 " + face(until) + " 종료"
         : from !== null && until !== null && !valid ? "시작과 종료 시각이 같습니다." : "";
       start.setAttribute("aria-invalid", String(Boolean(start.value) && from === null));
       end.setAttribute("aria-invalid", String(overflow || Boolean(end.value) && (until === null || from !== null && !valid)));
@@ -341,17 +345,22 @@ export class PlannedTaskModal extends Modal {
       if (previous !== this.timeRange) this.notifyPreviewChange();
     };
     const pasteRange = text => {
-      const match = text.trim().match(TIME_RANGE_CAPTURE_PATTERN);
-      if (!match || match[0] !== text.trim()) return false;
-      start.value = match[1];
-      end.value = match[2];
+      const match = pastedRange(text);
+      if (!match) return false;
+      start.setClock(formatMinutes(match[0]));
+      end.setClock(formatMinutes(match[1]));
       sync(end);
       return true;
     };
     for (const el of [start, end]) {
       // Read the full range before the single-clock maxlength truncates it.
       el.onpaste = event => {
-        if (pasteRange(event.clipboardData?.getData("text/plain") || "")) event.preventDefault();
+        const text = event.clipboardData?.getData("text/plain") || "";
+        if (pasteRange(text)) event.preventDefault();
+        else if (text.length > el.maxLength || /[\r\n]/.test(text)) {
+          event.preventDefault();
+          new Notice("시작과 종료 시각을 확인하세요. 예: 오후 11:00 - 오전 1:00");
+        }
       };
       el.oninput = () => { if (!pasteRange(el.value)) sync(el); };
       el.onchange = () => sync(el);
@@ -384,7 +393,7 @@ export class PlannedTaskModal extends Modal {
       area: inline || this.area,
       dueDate: this.dueDate,
       timeRange: this.withTime ? this.timeRange : "",
-      title: inline ? this.title.replace(/(^|\s)#area\/[^\s#]+/, "$1").trim() : this.title,
+      title: inline ? withoutArea(this.title) : this.title,
       topic: this.topic,
     };
   }
@@ -402,7 +411,7 @@ export class PlannedTaskModal extends Modal {
     }
 
     if (this.withTime && !isValidTimeRange(this.timeRange)) {
-      new Notice("시작과 종료 시각을 확인하세요. 예: 23:00 - 01:00");
+      new Notice("시작과 종료 시각을 확인하세요. 예: 오후 11:00 - 오전 1:00");
       return;
     }
 
@@ -417,6 +426,10 @@ export class PlannedTaskModal extends Modal {
       scheduledDate: this.date,
       scheduledMarker: this.plugin.settings.scheduledMarker,
     });
+    if (openComment(taskLine)) {
+      new Notice(blockedInsertion);
+      return;
+    }
 
     this.saving = true;
     try {

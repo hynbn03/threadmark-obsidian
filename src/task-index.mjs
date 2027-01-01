@@ -1,7 +1,8 @@
 import { BLOCK_ID_PATTERN } from "./config.mjs";
-import { getIndentWidth, isSourceTask, plannerMarkdownLines, canonicalPlannerSourceTitle } from "./source.mjs";
+import { getIndentWidth, isSourceTask, plannerMarkdownLines, canonicalPlannerSourceTitle, taskFile } from "./source.mjs";
 import { parsePlannerSummary, isValidPlannerDate, hasPlannerTag, hasTag, scheduledField, shiftDate } from "./tasks.mjs";
-import { taskClock } from "./time.mjs";
+import { taskClock, replaceOrPrependTimeRange } from "./time.mjs";
+import { taskSurface, openComment } from "./task-text.mjs";
 import { removeTaskTag } from "./lists.mjs";
 
 // Legacy copies without explicit markers still require a matching original.
@@ -33,13 +34,14 @@ function inactiveCopies(lines, visible) {
 
 // Only fields independent of headings, position and parentage can be reused.
 function parseRow(raw, path, daily) {
-  const summary = parsePlannerSummary(raw);
+  const surface = taskSurface(raw);
+  const summary = parsePlannerSummary(raw, surface);
   const title = canonicalPlannerSourceTitle(summary.title);
-  const explicit = raw.match(scheduledField)?.[1] || raw.match(/[\[(]start::\s*(\d{4}-\d{2}-\d{2})/i)?.[1];
-  const { start, end, nextEnd, single } = taskClock(raw);
-  const label = single && start !== null ? canonicalPlannerSourceTitle(summary.title.replace(single, "")) : title;
-  const identity = raw.match(BLOCK_ID_PATTERN)?.[0].trim() || [summary.area, label];
-  const tagged = hasPlannerTag(raw);
+  const explicit = surface.match(scheduledField)?.[1] || surface.match(/[\[(]start::\s*(\d{4}-\d{2}-\d{2})/i)?.[1];
+  const { start, end, nextEnd, single } = taskClock(raw, surface);
+  const label = single && start !== null ? canonicalPlannerSourceTitle(replaceOrPrependTimeRange(summary.title, "")) : title;
+  const identity = raw.trimEnd().match(BLOCK_ID_PATTERN)?.[0].trim() || [summary.area, label];
+  const tagged = hasPlannerTag(raw, surface);
   const done = /^\s*[-*+]\s+\[[xX-]\]/.test(raw);
   const date = explicit || daily;
   return {
@@ -51,18 +53,25 @@ function parseRow(raw, path, daily) {
 }
 
 export function sameTree(a, b, lines = true) {
-  return a === b || (a.raw === b.raw && (!lines || a.line === b.line) &&
+  return a === b || (a[taskFile] === b[taskFile] && a.raw === b.raw && (!lines || a.line === b.line) &&
     a.children.length === b.children.length && a.children.every((child, i) => sameTree(child, b.children[i], lines)));
 }
 
-function parseNote(path, text, cache) {
+// A fragment identifies a block in the entire note, not just today's live
+// tasks. Keep only collisions; the temporary set goes away after parsing.
+function blockAnchor(raw) {
+  return raw.includes("^") ? raw.match(/(?:^|\s)(\^[\w-]+)\s*$/)?.[1] : undefined;
+}
+
+function parseNote(path, text, cache, file) {
   const rows = new Map();
   const lines = text.split(/\r?\n/);
   const daily = path.match(/(?:^|\/)(\d{4}-\d{2}-\d{2})\.md$/i)?.[1];
   const tasks = new Map();
+  const completed = [];
   const inbox = [];
   const titles = new Set();
-  let duplicates;
+  let duplicates, anchors, ambiguousBlocks = null;
   const parents = [];
   const counts = new Map();
   let plannerSection = false;
@@ -70,6 +79,11 @@ function parseNote(path, text, cache) {
   const inactive = visible && inactiveCopies(lines, visible);
   for (const line of visible || plannerMarkdownLines(lines)) {
     const raw = lines[line];
+    const anchor = blockAnchor(raw);
+    if (anchor) {
+      if (anchors?.has(anchor)) (ambiguousBlocks ??= new Set()).add(anchor);
+      else (anchors ??= new Set()).add(anchor);
+    }
     let row = rows.get(raw) ?? cache?.rows.get(raw);
     if (!row) {
       if (!raw.trim()) continue;
@@ -87,10 +101,13 @@ function parseNote(path, text, cache) {
     }
     if (inactive?.has(line)) continue;
     const parent = parents.at(-1);
-    const item = { path, line, raw, title, date, start, end, nextEnd: row.nextEnd, indent, children: [], done, summary };
+    const item = { [taskFile]: file, path, line, raw, title, date, start, end, nextEnd: row.nextEnd, indent, children: [], done, summary };
     const nested = parent && !explicit && start === null;
     if (nested) parent.children.push(item);
     parents.push(item);
+    if (done && date && row.valid && start !== null && /^\s*[-*+]\s+\[[xX]\]/.test(raw)) {
+      completed.push({ path, line, raw, title, date, start, end, nextEnd: row.nextEnd, done, summary, id: path + ":done:" + line });
+    }
     if (nested || done || !row.valid) continue;
     if (date && (explicit || plannerSection || start !== null || row.tagged)) {
       const ordinal = counts.get(identity) || 0;
@@ -104,7 +121,7 @@ function parseNote(path, text, cache) {
       inbox.push(item);
     }
   }
-  return { tasks, titles, inbox, rows, duplicates, daily };
+  return { file, tasks, titles, inbox, rows, duplicates, daily, completed, ambiguousBlocks };
 }
 
 // A literal trailing title separated by a space has no Markdown, tags, clock
@@ -142,14 +159,14 @@ function patchRow(path, text, { text: before, note }) {
   const until = end < 0 ? text.length : end + text.length - before.length;
   if (until < at || (end >= 0 && !text.endsWith(before.slice(end)))) return;
   const raw = text.slice(from, end >= 0 && text[until - 1] === "\r" ? until - 1 : until);
-  if (raw.includes("\n") || !isSourceTask(raw)) return;
+  if (raw.includes("\n") || !isSourceTask(raw) || openComment(raw)) return;
   let line = 0;
   for (let i = 0; i < from; i = before.indexOf("\n", i) + 1) line++;
   let old;
   for (const item of note.tasks.values()) {
     if (item.line === line) { old = item; break; }
   }
-  if (!old || (old.start === null && !old.key)) return;
+  if (!old || (old.start === null && !old.key) || blockAnchor(old.raw) !== blockAnchor(raw)) return;
   const item = editedItem(old, raw, note.daily);
   if (!item || (item.title !== old.title && (note.duplicates?.has(old.title) || note.titles.has(item.title)))) return;
   if (!old.id.endsWith(":0") || note.tasks.has(old.id.slice(0, -1) + "1") ||
@@ -179,6 +196,8 @@ export class TaskIndex {
     this.changed = changed;
     this.byPath = new Map();
     this.byDay = new Map();
+    this.completedByDay = new Map();
+    this.completedByPath = new Map();
     this.continuations = new WeakMap();
     this.sortedDays = new Map();
     this.inbox = new Map();
@@ -215,10 +234,16 @@ export class TaskIndex {
     this.update({ path }, null);
   }
 
+  // Expose the same non-literal fields to the optional records plugin.
+  metadataText(raw) {
+    return taskSurface(raw);
+  }
+
   // Keep the second slice out of the source and inbox indexes. Weak keys
   // let undo reuse the same slice without retaining discarded notes.
   indexDay(item, operation, dates) {
-    operation(this.byDay, item.date, item);
+    const target = item.done ? this.completedByDay : this.byDay;
+    operation(target, item.date, item);
     dates.add(item.date);
     if (!item.nextEnd) return;
     let tail = this.continuations.get(item);
@@ -227,12 +252,15 @@ export class TaskIndex {
         id: item.id + ":next", start: 0, end: item.nextEnd };
       this.continuations.set(item, tail);
     }
-    operation(this.byDay, tail.date, tail);
+    operation(target, tail.date, tail);
     dates.add(tail.date);
   }
 
-  update({ path }, text) {
-    const cache = this.recent.get(path);
+  update(source, text) {
+    const { path } = source;
+    const file = source.extension === "md" ? source : undefined;
+    let cache = this.recent.get(path);
+    if (cache?.current.note.file !== file) cache = null;
     if (cache && cache.current.text === text) {
       this.pending.delete(path);
       if (this.failed.delete(path)) this.changed(null);
@@ -275,7 +303,7 @@ export class TaskIndex {
     // Reuse an undo/redo snapshot only after a full text match. Always diff
     // against the live index, including day membership and inbox notifications.
     const note = text === null ? empty : cache?.prior?.text === text
-      ? cache.prior.note : parseNote(path, text, cache?.current.note);
+      ? cache.prior.note : parseNote(path, text, cache?.current.note, file);
     this.pending.delete(path);
     const recovered = this.failed.delete(path);
     this.recent.delete(path);
@@ -284,8 +312,20 @@ export class TaskIndex {
       if (this.recent.size > 4) this.recent.delete(this.recent.keys().next().value);
     }
     const { tasks, titles, inbox } = note;
+    // Finished blocks belong to statistics, never to the live timeline or availability.
+    const priorDone = this.completedByPath.get(path) ?? [];
+    const completed = note.completed ?? [];
+    const changedDone = priorDone.length !== completed.length || priorDone.some((x, i) =>
+      x.raw !== completed[i].raw || x.line !== completed[i].line);
+    if (changedDone) {
+      const days = new Set();
+      for (const item of priorDone) this.indexDay(item, drop, days);
+      for (const item of completed) this.indexDay(item, add, days);
+      if (completed.length) this.completedByPath.set(path, completed);
+      else this.completedByPath.delete(path);
+    }
     if (!titles.size && !tasks.size && !inbox.length) this.byPath.delete(path);
-    else this.byPath.set(path, { tasks, titles, inbox });
+    else this.byPath.set(path, { tasks, titles, inbox, ambiguousBlocks: note.ambiguousBlocks });
 
     if (this.titlePaths) {
       for (const key of previous.titles) if (!titles.has(key)) drop(this.titlePaths, key, path);
@@ -314,6 +354,7 @@ export class TaskIndex {
     else this.inbox.delete(path);
     for (const date of dates) this.sortedDays.delete(date);
     if (recovered || dates.size) this.changed(recovered ? null : dates);
+    else if (changedDone) this.onCompletedChange?.();
     if (changed) this.onInboxChange?.(path);
   }
 

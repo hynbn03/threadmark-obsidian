@@ -1,9 +1,18 @@
 import { UNCATEGORIZED_AREA } from "./config.mjs";
 import { normalizeAreaKey } from "./areas.mjs";
 import { plannerMarkdownLines } from "./source.mjs";
+import { taskSurface } from "./task-text.mjs";
 
+const areaField = /(?<!\S)#area\/([^\s#\uFFFC]+)/;
 export function explicitArea(line) {
-  return line?.match(/(?:^|\s)#area\/([^\s#]+)/)?.[1] || "";
+  return taskSurface(line || "").match(areaField)?.[1] || "";
+}
+
+export function withoutArea(line) {
+  const field = taskSurface(line).match(areaField);
+  if (!field) return line;
+  const end = field.index + field[0].length;
+  return (line.slice(0, field.index) + line.slice(end)).trim();
 }
 
 function* headings(lines, areas) {
@@ -75,7 +84,7 @@ export async function rememberArea(plugin, area) {
   plugin.settings.lastArea = next;
   // Saving a preference must not refresh the timeline or retry an already saved task.
   try {
-    await plugin.saveData(plugin.settings);
+    await plugin.persistSettings();
   } catch (error) {
     console.warn("Daily Planner Custom: recent area", error);
   }

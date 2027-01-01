@@ -11,9 +11,10 @@ const cta=(parent,icon,text,run)=>{
   b.addClass("mod-cta");
   return b;
 };
-function openLab(p,rows,seed){
+function openLab(p,rows,seed,parent=null){
   if(!rows.length)return new Notice("작업할 기록이 없습니다.");
   const modal=new Lab(p,rows,seed);
+  modal.originDialog=parent;
   modal.open();
   return modal;
 }
@@ -30,10 +31,12 @@ class Lab extends Modal {
   }
   onOpen(){
     this.modalEl.addClass("rs-dialog","rs-lab");
-    this.select();
+    if(this.exercise)this.quiz(this.exercise.deck);
+    else this.select();
   }
   onClose(){this.contentEl.empty();}
   select(){
+    if(this.exercise)return this.close();
     const {contentEl:root,rows,picked}=this;
     root.empty();
     this.setTitle("분야 작업대");
@@ -48,6 +51,7 @@ class Lab extends Modal {
     input.value=this.query;
     const tools=strip(root,"rs-lab-tools");
     const count=tools.createSpan({attr:{role:"status"}});
+    action(tools,"blocks","분야 도구 모음",()=>require("./lab-tool-view").openTools(this.p,picked.size?[...picked]:found,"",false,"",this),"내 도구");
     const only=action(tools,"list-checks","선택만 보기",()=>{this.only=!this.only;filter();},"선택만");
     const pick=action(tools,"list-plus","검색 결과 모두 선택",()=>{
       for(const r of found)picked.add(r);
@@ -145,13 +149,13 @@ class Lab extends Modal {
   startResult(){
     const root=this.contentEl;
     root.empty();
-    this.setTitle(groups[this.mode][0]);
+    this.setTitle(this.exercise?.name||groups[this.mode][0]);
     return root;
   }
   finish(sections,review=""){
     const {contentEl:root,sources,p}=this;
     const foot=footer(root);
-    const back=action(foot,"arrow-left","기록 재선택",()=>this.select(),"선택");
+    const back=action(foot,"arrow-left",this.exercise?"도구로 돌아가기":"기록 재선택",()=>this.select(),this.exercise?"도구로 돌아가기":"선택");
     const places=recordIndex(sources,this.catalog).places;
     if(places.length)action(foot,"map","선택한 장소 "+places.length+"건 지도",async()=>{
       try{
@@ -168,6 +172,7 @@ class Lab extends Modal {
           const draft=await makeDraft(p,this.mode,sources,sections(),review);
           if(!foot.isConnected || p.stopped)return;
           if(this.catalog!==p.byId)throw Error("양식이 변경됐습니다. 작업대를 다시 열어 주세요.");
+          if(this.exercise)draft.title=this.exercise.name+" · "+localDay();
           p.edit(draft,true);
         }catch(e){new Notice(e.message);}
         finally{save.disabled=false;}
@@ -275,10 +280,20 @@ class Lab extends Modal {
         action(foot,"rotate-ccw","다시 풀기",()=>step(true),"다시 풀기");
         cta(foot,"check","기억함",()=>step(false)).focus({preventScroll:true});
       });
-      action(root,"arrow-left","기록 재선택",()=>this.select(),"선택");
+      action(root,"arrow-left",this.exercise?"도구로 돌아가기":"기록 재선택",()=>this.select(),this.exercise?"도구로 돌아가기":"선택");
       show.focus({preventScroll:true});
     };
     draw();
   }
 }
-module.exports={openLab};
+function practice(p,name,items){
+  const rows=items.map(item=>item.row);
+  const lab=new Lab(p,rows);
+  lab.mode="study";
+  lab.sources=rows;
+  lab.data=items.map(({question})=>({name,title:question}));
+  lab.exercise={name,deck:items.map(({question,solution},index)=>({index,question,solution}))};
+  lab.open();
+  return lab;
+}
+module.exports={openLab,practice};

@@ -2,7 +2,7 @@ import { MarkdownView, Notice } from "obsidian";
 import { TASK_LINE_PATTERN } from "./config.mjs";
 import { PlannedTaskModal } from "./dialogs.mjs";
 import { getAllDayContainer, getPlannerBlockLine, dedupePlannerBlocks, getPlannerBlockSourcePathCandidates, getOriginalFirstLineText, getPlannerBlockShell } from "./dom.mjs";
-import { normalizePlannerSourcePath, isMarkdownFile, isBlankPlannerTask, lineMatchesPlannerBlockSource, canonicalPlannerSourceTitle, getPlannerSourceTaskLines, getTaskDeleteRange, mergeLineRanges, withoutRanges } from "./source.mjs";
+import { blockedInsertion, normalizePlannerSourcePath, isMarkdownFile, isBlankPlannerTask, lineMatchesPlannerBlockSource, canonicalPlannerSourceTitle, getPlannerSourceTaskLines, getTaskDeleteRange, mergeLineRanges, withoutRanges, taskFile } from "./source.mjs";
 import { parsePlannerSummary, parseEditableTask, getDateFromTaskLine, editTaskFields, hasTag, isValidPlannerDate, rescheduleTask } from "./tasks.mjs";
 import { shiftBounds, shiftLimitMessage, parseTimeRangeToMinutes, formatTimeRange, replaceOrPrependTimeRange } from "./time.mjs";
 import { replaceChangedEditorLines } from "./lists.mjs";
@@ -132,7 +132,7 @@ export const editingActions = {
     for (const { block, item } of entries) {
       const source = block ? await this.resolvePlannerBlockSource(block, { scanVault: !item, snapshots })
         : await this.resolveIndexedTask(item, snapshots);
-      if (!source || (item && (source.originalLine !== item.raw ||
+      if (!source || (item && (item[taskFile] && item[taskFile] !== source.file || source.originalLine !== item.raw ||
           source.file.path !== item.path || source.line !== item.line))) {
         if (replace) {
           new Notice("원문이 바뀐 작업이 있어 변경을 중단했습니다.");
@@ -196,7 +196,12 @@ export const editingActions = {
     const deletedBlocks = [];
     const writes = [];
     for (const { file, snapshot, changes, blocks } of groups.values()) {
-      const ranges = mergeLineRanges(Array.from(changes.keys(), line => getTaskDeleteRange(snapshot.lines, line)));
+      const parts = Array.from(changes.keys(), line => getTaskDeleteRange(snapshot.lines, line));
+      if (parts.includes(null)) {
+        new Notice(blockedInsertion);
+        return;
+      }
+      const ranges = mergeLineRanges(parts);
       if (!ranges.length) continue;
       writes.push({ file, snapshot, transform: lines => withoutRanges(lines, ranges) });
       deletedCount += ranges.reduce((count, range) => count + (range.to - range.from), 0);
@@ -246,10 +251,11 @@ export const editingActions = {
 
   async resolveIndexedTask(item, snapshots = new Map()) {
     const file = this.app.vault.getAbstractFileByPath(item.path);
-    if (!isMarkdownFile(file)) return null;
+    if (!isMarkdownFile(file) || (item[taskFile] && item[taskFile] !== file)) return null;
     if (!snapshots.has(file.path)) snapshots.set(file.path, this.readPlannerSourceSnapshot(file));
     const snapshot = await snapshots.get(file.path);
-    if (!snapshot || snapshot.lines[item.line] !== item.raw || !snapshot.taskLines.has(item.line)) return null;
+    if (!snapshot || this.app.vault.getAbstractFileByPath(item.path) !== file ||
+        snapshot.lines[item.line] !== item.raw || !snapshot.taskLines.has(item.line)) return null;
     return { file, line: item.line, originalLine: item.raw, snapshot };
   },
 
@@ -408,7 +414,7 @@ export const editingActions = {
 
   findOpenPlannerEditor(file) {
     // Reading mode exposes a hidden editor whose changes never reach the note.
-    const editable = view => view?.file?.path === file.path && view.editor && view.getMode?.() !== "preview";
+    const editable = view => view?.file === file && view.editor && view.getMode?.() !== "preview";
     const activeView = this.app.workspace.getActiveViewOfType(MarkdownView);
     if (editable(activeView)) return activeView.editor;
     const leaves = this.app.workspace.getLeavesOfType?.("markdown") || [];
@@ -428,13 +434,13 @@ export const editingActions = {
     }
 
     const activeView = this.app.workspace.getActiveViewOfType(MarkdownView);
-    if (activeView?.file?.path === file.path) {
+    if (activeView?.file === file) {
       if (options.focus === false) return null;
       return activeView.editor;
     }
 
     const leaves = this.app.workspace.getLeavesOfType?.("markdown") || [];
-    const existingLeaf = leaves.find((leaf) => leaf.view?.file?.path === file.path);
+    const existingLeaf = leaves.find((leaf) => leaf.view?.file === file);
     if (existingLeaf?.view?.editor) {
       if (options.focus === false) return null;
       try {
@@ -457,7 +463,7 @@ export const editingActions = {
       leaf.view instanceof MarkdownView
         ? leaf.view
         : this.app.workspace.getActiveViewOfType(MarkdownView);
-    if (view?.file?.path !== file.path || (options.focus === false && view.getMode?.() === "preview")) {
+    if (view?.file !== file || (options.focus === false && view.getMode?.() === "preview")) {
       return null;
     }
     view.editor?.focus?.();

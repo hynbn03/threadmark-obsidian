@@ -49,6 +49,12 @@ function carryValues(drafts,active,defaults,kind) {
     const type=kind(id),shared=common(fields);
     for(const [key,value] of Object.entries(fields)) {
       if(Object.hasOwn(shared,key) || !value.trim() || defaults[id]?.[key]===value) continue;
+      if(key==="$steps"){
+        const sheet=require("./sheets").describe(value,fields);
+        if(!sheet)throw Error("세부 기록을 읽지 못해 양식을 변경할 수 없습니다.");
+        pending.push([type.name+" · "+sheet[0],sheet[1]]);
+        continue;
+      }
       const def=type.fields.find(f=>f.key===key);
       const base=type.name+" · "+(def?.label||key);
       pending.push([base,value]);

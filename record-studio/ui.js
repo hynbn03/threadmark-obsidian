@@ -59,10 +59,24 @@ function badge(parent, type) {
   glyph(el,type.icon);
   el.createSpan({ text:type.name });
 }
+// Textareas expose LF even for CRLF input. Preserve the original when another
+// control (such as the favorite star) is the only thing the user changed.
+const originalText = new WeakMap();
+function fillText(el, value) {
+  el.value = value;
+  if (el.tagName === "TEXTAREA" && el.value !== value)
+    originalText.set(el, { displayed:el.value, value });
+  else originalText.delete(el);
+}
+function controlText(el) {
+  const initial = originalText.get(el);
+  const value = el.value;
+  return initial && initial.displayed === value ? initial.value : value;
+}
 function field(parent, def, value = "") {
   const label = parent.createEl("label", { cls:"rs-field" });
   label.createSpan({ text:def.label });
-  const long = def.type === "long";
+  const long = def.type === "long" || (def.type !== "select" && /[\r\n]/.test(value));
   if (long) label.addClass("rs-full");
   const el = label.createEl(long ? "textarea" : def.type === "select" ? "select" : "input");
   if (el.tagName === "SELECT") {
@@ -75,8 +89,11 @@ function field(parent, def, value = "") {
     if (el.type === "number") el.step = "any";
     el.placeholder = def.placeholder || "";
   }
-  el.value = value;
-  if (el.value !== value && value) { el.type = "text"; el.value = value; }
+  if (long) fillText(el,value);
+  else {
+    el.value = value;
+    if (el.tagName === "INPUT" && el.value !== value && value) { el.type = "text"; el.value = value; }
+  }
   return el;
 }
 const strip = (parent, cls="") => parent.createDiv(("rs-line "+cls).trim());
@@ -100,4 +117,4 @@ function footer(root) {
   while(root.firstChild!==scroll) scroll.appendChild(root.firstChild);
   return strip(root,"rs-foot");
 }
-module.exports = { strip, action, badge, field, footer, motionModes, revealList, savedNotice, cached, choice };
+module.exports = { strip, action, badge, field, fillText, controlText, footer, motionModes, revealList, savedNotice, cached, choice };

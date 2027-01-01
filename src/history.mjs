@@ -44,6 +44,7 @@ export class PlannerHistory {
     try {
       return await action();
     } catch (error) {
+      if (error.settingsNotSaved) return false;
       console.error("Daily Planner Custom: history", error);
       new Notice("저장을 완료하지 못했습니다. 원문을 확인하세요.");
       return false;
@@ -106,7 +107,7 @@ export class PlannerHistory {
     else next.splice(index, 1);
     p.settings.repeatingEvents = next;
     try {
-      await p.saveData(p.settings);
+      await p.persistSettings();
     } catch (error) {
       p.settings.repeatingEvents = list;
       throw error;
@@ -186,7 +187,7 @@ export class PlannerHistory {
           else next[id] = after;
         }
         p.settings.columnPins = next;
-        await p.saveData(p.settings);
+        await p.persistSettings();
         for (const view of p.plannerViews) view.requestRender();
       }
       return true;

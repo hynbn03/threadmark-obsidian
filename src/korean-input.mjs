@@ -1,6 +1,7 @@
 import { parseAll } from "ko-chrono";
 import { formatLocalDate, shiftDate } from "./tasks.mjs";
 import { clockEnd, formatTimeRange } from "./time.mjs";
+import { taskSurface } from "./task-text.mjs";
 
 const calendar = /오늘|내일|모레|글피|어제|그제|요일|주|월|년|[0-9]일|뒤|(?<!오)[후전]|이틀|사흘/;
 const minutes = date => date.getHours() * 60 + date.getMinutes();
@@ -16,7 +17,7 @@ function mask(text, index, title) {
 
 export function koreanSchedule(title, selectedDate, duration, now) {
   // Keep offsets into the original string, including Markdown and strict HH:mm ranges.
-  const source = title.replace(/`[^`]*`|\[\[.*?\]\]|(?:^|\s)[#;]\S+|https?:\/\/\S+|\d{1,2}:\d{2}(?:\s*[-–—~]\s*\d{1,2}:\d{2})?/g, mask)
+  const source = taskSurface(title).replace(/(?:^|\s)[#;]\S+|\d{1,2}:\d{2}(?:\s*[-–—~]\s*\d{1,2}:\d{2})?/g, mask)
     .replace(/([시분반]\s*|\d:\d\d\s*)[-–—](?=\s*(?:오[전후]\s*)?\d+[:시])/g, "$1~");
   const spans = [];
   let date, timeRange;
@@ -63,6 +64,6 @@ export function koreanSchedule(title, selectedDate, duration, now) {
     title = title.slice(0, start).trimEnd() + " " + title.slice(end).trimStart();
   }
   title = title.trim();
-  if (/(?:^|\s)(?:\d+월\s*\d+일|\d+시(?!간)|\d+분\s*(?:뒤|후))(?=\s|$|에|부터|까지)/.test(title)) throw invalid();
+  if (/(?:^|\s)(?:\d+월\s*\d+일|\d+시(?!간)|\d+분\s*(?:뒤|후))(?=\s|$|에|부터|까지)/.test(taskSurface(title))) throw invalid();
   return { title, date: date || selectedDate, timeRange: timeRange || "", natural: !!spans.length };
 }

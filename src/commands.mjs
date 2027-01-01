@@ -1,6 +1,6 @@
 import { Notice } from "obsidian";
 import { PlannedTaskModal, SortedPlannerListModal } from "./dialogs.mjs";
-import { blockedInsertion, canInsertMarkdown, getPlannerSourceTaskLines, plannerHeadingLines, mergeLineRanges, withoutRanges } from "./source.mjs";
+import { blockedInsertion, missingDailyDate, canInsertMarkdown, getPlannerSourceTaskLines, plannerHeadingLines, mergeLineRanges, withoutRanges } from "./source.mjs";
 import { convertLine } from "./tasks.mjs";
 import { insertTaskLines, replaceChangedEditorLines, collectTopLevelTaskBlocks, compareTaskBlocks, sortedPlannerHeading, renderSortedPlannerSection, markInactive } from "./lists.mjs";
 
@@ -14,7 +14,7 @@ export const commandsActions = {
 
   convertWholeEditor(editor, start = 0, end = Infinity) {
     const date = this.getActiveDailyDate();
-    if (!date) return new Notice("Daily note 파일명에서 YYYY-MM-DD 날짜를 찾지 못했습니다.");
+    if (!date) return new Notice(missingDailyDate);
     const markers = this.getMarkerTags();
     const original = editor.getValue();
     const lines = original.split("\n");
@@ -38,7 +38,7 @@ export const commandsActions = {
   },
 
   handleAutoConvert(editor) {
-    if (!this.settings.autoConvertMarkerTags || this.autoConverting || this.history.busy) {
+    if (!this.settings.autoConvertMarkerTags || this.settingsStore?.readOnly || this.autoConverting || this.history.busy) {
       return;
     }
 
@@ -69,10 +69,7 @@ export const commandsActions = {
 
   openTaskModal(editor) {
     const date = this.getActiveDailyDate();
-    if (!date) {
-      new Notice("Daily note 파일명에서 YYYY-MM-DD 날짜를 찾지 못했습니다.");
-      return;
-    }
+    if (!date) return new Notice(missingDailyDate);
 
     new PlannedTaskModal(this.app, this, editor, date).open();
   },

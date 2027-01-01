@@ -8,6 +8,10 @@ const {recordFile}=require("./store");
 // A form can participate in several activities. User forms always support comparison.
 const groups={
   compare:["기록 비교",[]],
+  fitness:["운동량과 페이스",["running","workout","body-composition"]],
+  care:["진료와 사용 이력",["medical-history","medication","injection"]],
+  nutrition:["하루 영양 기록",["meal"]],
+  growth:["습관과 성장",["skill-goal","skill-session","routine"]],
   study:["인출 연습",["course","certification","language","mistake"]],
   evidence:["연구 근거 대조",["paper","research","dataset","paper-writing","reading","interview","field-observation"]],
   writing:["원고 변경 대조",["poetry","book-writing","paper-writing"]],
@@ -177,6 +181,7 @@ function summary(mode,rows,today=localDay()) {
       ...rows.flatMap(({type,fields:f},i)=>({destination:f["detail-booking"],activity:f["detail-party"],place:f["detail-access"],
         restaurant:f["detail-queue"],"trip-plan":f.bookings}[type]?.trim()?[]:[(i+1)+"번 · 입장·접근 또는 예약 조건 확인"]))].filter(Boolean);
   }
+  if(["fitness","care","nutrition","growth"].includes(mode))return require("./wellness").overview(mode,rows,today);
   return domainSummary(mode,rows,today);
 }
 

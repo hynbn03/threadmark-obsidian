@@ -4,6 +4,7 @@ const { localDay } = require('./model');
 
 // Scope legacy keys to their types: storage locations and URLs are not places.
 const placeKeys = new Map([
+  ['running','course'],
   ['restaurant', 'area'],
   ['activity', 'venue'],
   ['place', 'address'],
@@ -39,6 +40,7 @@ function validContext(context = {}) {
 
 function whenOf(fields, type) {
   if (Object.hasOwn(fields, '$when')) return isDate(fields.$when) ? fields.$when : '';
+  if(type?.id==="medical-history"||type?.id==="skill-session")return isDate(fields.day)?fields.day:"";
   for (const { key, hidden, type: kind } of type?.fields || []) {
     if (!hidden && kind === 'date' && key !== 'review' && key !== 'created' && isDate(fields[key])) {
       return fields[key];
@@ -144,4 +146,4 @@ function timeline(rows, byId, filter = {}) {
   return result.sort((a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : 0).map(item => item.row);
 }
 
-module.exports = { contextOf, branches, timeline, normalizePlace, validContext, isDate };
+module.exports = { contextOf, branches, timeline, normalizePlace, validContext, isDate, isTime };

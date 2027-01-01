@@ -1,13 +1,19 @@
 const { Modal, Notice, SuggestModal, setIcon } = require("obsidian");
-const { capture, tags, matches, localDay, presetFields } = require("./model");
-const { strip, action, badge, field, footer, savedNotice, choice } = require("./ui");
+const { capture, tags, textMatcher, localDay, presetFields } = require("./model");
+const { strip, action, badge, field, controlText, footer, savedNotice, choice } = require("./ui");
 const {id,reconcile,copyOf}=require("./recovery");
 const {showConflict}=require("./recovery-dialog");
 const { details, NotePicker } = require("./details");
 const { common, attributesMessage, extras } = require("./context");
-const { contextOf, validContext } = require("./facets");
+const { contextOf, validContext, isTime } = require("./facets");
 const { isDetail } = require("./specialties");
+const wellness=require("./wellness");
+const {clockField,readClock,clockError}=require("./clock");
 const {modes,sectionNames,layout,preference,expanded,carryValues,carryFields}=require("./depth");
+
+function fieldValue(el) {
+  return el.parentElement.classList.contains("rs-clock") ? readClock(el.value) : controlText(el);
+}
 
 class Picker extends SuggestModal {
   constructor(plugin, choose) {
@@ -19,7 +25,8 @@ class Picker extends SuggestModal {
   getSuggestions(query) {
     const recent = [...this.p.prefs.pins, ...this.p.prefs.recent];
     const rank = id => recent.includes(id) ? recent.indexOf(id) : 99;
-    return this.p.types.filter(t => matches([t.group,t.name,...t.fields.filter(f=>!f.hidden).map(f=>f.label)].join(" "), query.trim())).sort((a,b) => rank(a.id)-rank(b.id));
+    const match=textMatcher(query.trim());
+    return this.p.types.filter(t => match([t.group,t.name,...t.fields.filter(f=>!f.hidden).map(f=>f.label)].join(" "))).sort((a,b) => rank(a.id)-rank(b.id));
   }
   renderSuggestion(t, el) {
     el.addClass("rs-pick");
@@ -39,10 +46,18 @@ class LinkPicker extends SuggestModal {
     this.setPlaceholder("연결할 기록 검색 · 제목, 태그, 경로");
   }
   getSuggestions(query) {
-    const path=this.before.path;
-    return this.p.rows.filter(r=>r.path!==path && matches([r.title,r.path,...r.tags,this.p.kind(r.type).name].join(" "),query.trim()))
-      .map(row=>({row,file:current(this.app.vault,row.path),here:row.source===path && !row.sourceIssue}))
-      .filter(item=>item.file).sort((a,b)=>Number(b.here)-Number(a.here)).slice(0,80);
+    const path=this.before.path,keyword=query.trim(),match=textMatcher(keyword);
+    const linked=[],other=[];
+    for(const row of this.p.rows) {
+      if(row.path===path)continue;
+      const here=row.source===path && !row.sourceIssue;
+      if(!here && other.length===80)continue;
+      if(keyword && !match([row.title,row.path,...row.tags,this.p.kind(row.type).name].join(" ")))continue;
+      const file=current(this.app.vault,row.path);
+      if(file)(here?linked:other).push({row,file,here});
+      if(linked.length===80)break;
+    }
+    return linked.concat(other).slice(0,80);
   }
   renderSuggestion({row,here}, el) {
     el.addClass("rs-pick");
@@ -101,7 +116,10 @@ class Edit extends Modal {
     if (!row.path || row.type === "memo" || this.values) action(top, "chevrons-up-down", "양식 변경", () => {
       new Picker(p, target => {
         if (target.id === row.type) return;
+        if(!this.sheet.validate())return;
         const draft = this.collect();
+        if(draft.fields.$steps!=null&&!require("./sheets").decode(draft.fields.$steps,row.type))
+          return new Notice("세부 기록을 읽지 못해 양식을 변경할 수 없습니다.");
         this.values ||= {};
         this.values[row.type] = draft.fields;
         const fields={...(this.values[target.id] || presetFields(target))};
@@ -147,9 +165,13 @@ class Edit extends Modal {
     this.body = root.createEl("textarea", { cls:"rs-body", attr:{ "aria-label":"본문", placeholder:"내용을 자유롭게 적어 보세요." } });
     this.body.value = row.body;
     this.originalBody=this.body.value;
+    require("./block-view").toolbar(this,root);
     this.origin=root.createDiv("rs-source");
     this.details=details(this,root);
     this.showSource();
+    this.sheet=require("./sheet-view").sheet(this,root);
+    root.onchange=()=>this.sheet.refresh();
+    this.details.zone.onclick=()=>this.sheet.refresh();
     const grid = root.createDiv({ cls:"rs-grid" });
     const groups=layout(type,p.prefs.layouts?.[type.id]);
     const names=sectionNames(type,groups);
@@ -173,9 +195,10 @@ class Edit extends Modal {
         boxes.push({box,section,defs});
       }
       for(const def of defs) {
-        const el=field(group,def,row.fields[def.key]);
+        const el=wellness.isDose(type.id)&&["actual","scheduled"].includes(def.key)
+          ?clockField(group,def.label,row.fields[def.key],this):field(group,def,row.fields[def.key]);
         this.inputs.push([def.key,el]);
-        if(def.type==="text") suggestFields.push([def.key,el]);
+        if(def.type==="text"&&el.tagName==="INPUT"&&(!wellness.isDose(type.id)||def.key==="medicine")) suggestFields.push([def.key,el]);
       }
     }
     const inputs=this.inputs;
@@ -206,6 +229,34 @@ class Edit extends Modal {
       };
     }
     grid.addEventListener("input",this.details.sync);
+    if(wellness.forms.includes(type.id)){
+      const fields=Object.fromEntries(inputs);
+      const preview=grid.createDiv({cls:"rs-full rs-live-metric",attr:{role:"status"}});
+      const dose=wellness.isDose(type.id);
+      if(dose){
+        const now=action(grid,"clock","현재 시각 입력",()=>{
+          const d=new Date();
+          fields.day.value=localDay(0,d);
+          fields.actual.setClock(d.toTimeString().slice(0,5));
+          fields.actual.dispatchEvent(new Event("input",{bubbles:true}));
+        },"현재 시각 입력");
+        grid.insertBefore(now,boxes[0]?.box||null);
+      }
+      grid.insertBefore(preview,boxes[0]?.box||null);
+      const refresh=()=>{
+        const f=Object.fromEntries(inputs.map(([k,el])=>[k,fieldValue(el)]));
+        let text=wellness.issue(type.id,f)||wellness.insight(type.id,f);
+        if(dose&&f.medicine.trim()&&f.actual&&p.rows.some(other=>other.path!==row.path&&
+          wellness.isDose(other.type)&&wellness.taken(other.fields)&&other.fields.day===f.day&&
+          other.fields.actual===f.actual&&other.fields.medicine?.trim().toLowerCase()===f.medicine.trim().toLowerCase()))
+          text="같은 제품과 시각의 실시 기록이 있습니다. 중복 여부를 확인하세요.";
+        preview.hidden=!text;
+        preview.setText(text);
+      };
+      grid.addEventListener("input",refresh);
+      refresh();
+      if(dose&&loading)ready.then(()=>{if(grid.isConnected)refresh();});
+    }
     if(suggestFields.length) ready.then(()=>{
       if(!grid.isConnected) return;
       const records=p.rows.filter(r=>r.type===type.id);
@@ -252,7 +303,7 @@ class Edit extends Modal {
     root.onkeydown = e => {
       if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229 && (e.ctrlKey || e.metaKey)) {
         e.preventDefault();
-        this.submit();
+        if(!e.repeat)this.submit();
       }
     };
     requestAnimationFrame(()=>{ if(root.isConnected) (this.openContext ? root.querySelector(".rs-zone input") : this.titleInput).focus({preventScroll:true}); });
@@ -298,9 +349,10 @@ class Edit extends Modal {
   }
   collect() {
     const fields={...this.row.fields};
+    this.sheet.collect(fields);
     for(const [key,el] of this.inputs) {
       if(!el.value && this.detailKeys.has(key)) delete fields[key];
-      else fields[key]=el.value;
+      else fields[key]=fieldValue(el);
     }
     return { ...this.row, refs:this.refs, title:this.titleInput.value.trim().replace(/[\r\n]+/g," "), body:this.body.value===this.originalBody ? this.row.body : this.body.value,
       fields:this.details.collect(fields),
@@ -330,6 +382,7 @@ class Edit extends Modal {
   }
   async submit({disk,copy}={}) {
     if (this.saving || this.wasClosed) return;
+    if(this.sheet&&!this.sheet.validate())return;
     let next;
     const draft=this.collect();
     try { next=carryFields(draft,this.values,this.defaults,id=>this.p.kind(id)); }
@@ -340,9 +393,18 @@ class Edit extends Modal {
     const context=contextOf(next,this.p.kind(next.type));
     if(!validContext({...context,time:next.fields.$time||""})) {
       this.details.show(true);
+      if(next.fields.$time&&!isTime(next.fields.$time)){
+        const input=this.contentEl.querySelector(".rs-zone .rs-clock > input");
+        input.setAttribute("aria-invalid","true");
+        input.focus();
+        return new Notice(clockError);
+      }
       return new Notice("시각을 지정하려면 날짜도 선택하세요. 장소와 날짜를 확인하세요.");
     }
+    if(!next.title&&(wellness.isDose(next.type)||next.type==="medical-history"))
+      next.title=[this.p.kind(next.type).name,next.fields.day||localDay(),next.fields.actual].filter(Boolean).join(" ");
     next.title ||= capture(next.body).title || [...this.inputs.map(([,el])=>el.value),...attr.map(([,v])=>v),next.fields.$where].find(v=>v?.trim())?.split("\n")[0].slice(0,76);
+    if(!next.title&&next.fields.$steps)next.title=require("./sheets").decode(next.fields.$steps,next.type)?.[0]?.title?.trim().slice(0,76);
     if (!next.title) { this.titleInput.focus(); return new Notice("제목이나 내용을 입력하세요."); }
     this.dirty=true;
     this.checkpoint(draft);
@@ -355,9 +417,14 @@ class Edit extends Modal {
     if(disk && !validContext({...contextOf(next,this.p.kind(next.type)),time:next.fields.$time||""})) {
       return new Notice("병합된 일정의 날짜와 시각을 확인하세요. 사본으로 저장할 수 있습니다.");
     }
+    const issue=wellness.issue(next.type,next.fields);
+    if(issue)return new Notice(issue);
     this.contentEl.inert = this.saving = this.saveBtn.disabled = true;
     try {
-      await this.p.write(next,true,()=>checkLinks(this.app.vault,next,this.refs),this.depths.get(next.type));
+      await this.p.write(next,true,()=>{
+        checkLinks(this.app.vault,next,this.refs);
+        this.checkTaskSource?.(next);
+      },this.depths.get(next.type));
     } catch (e) {
       if(this.wasClosed) this.keepDraft(draft);
       else if(e.conflict) {
@@ -384,6 +451,7 @@ class Edit extends Modal {
   onClose() {
     if(this.wasClosed) return;
     this.wasClosed=true;
+    this.stopBlockPreview?.();
     clearTimeout(this.timer);
     this.p.openEdits?.delete(this);
     if(this.discard) this.p.recovery?.drop(this.draftId);

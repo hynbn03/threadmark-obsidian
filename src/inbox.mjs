@@ -1,9 +1,10 @@
 import { labelControl, listen } from "./dom.mjs";
+import { currentInboxItem, taskFile } from "./source.mjs";
 import { button, dropdown } from "./controls.mjs";
 import { Notice, setIcon } from "obsidian";
 import { formatMinutes, formatTimeRange, replaceOrPrependTimeRange, snapMinutesValue, taskLength } from "./time.mjs";
 import { clockMinutes, timeField } from "./time-field.mjs";
-import { rescheduleTask } from "./tasks.mjs";
+import { rescheduleTask, visibleTaskText } from "./tasks.mjs";
 import { AutoDialog } from "./auto-dialog.mjs";
 import { priorityOf, levels } from "./auto-plan.mjs";
 
@@ -209,11 +210,12 @@ export class TaskInbox {
       if (filter === "visible" && row.rank !== 0 ||
           filter === "undated" && item.date || filter === "untimed" && !item.date) continue;
       if (query) {
-        row.search ??= (item.raw + " " + item.path + " " + (item.date || "")).toLocaleLowerCase();
+        row.search ??= (visibleTaskText(item.raw) + " " + item.path + " " + (item.date || "")).toLocaleLowerCase();
         if (!row.search.includes(query)) continue;
       }
       if (count++ < this.limit) shown.push(row);
-      if (missing.size && missing.delete(item.key)) this.selected.set(item.key, item);
+      if (missing.size && this.selected.get(item.key)?.[taskFile] === item[taskFile] &&
+          missing.delete(item.key)) this.selected.set(item.key, item);
     }
     for (const key of missing) this.selected.delete(key);
     setText(this.count, query || filter !== "all" ? count + " / " + this.plugin.index.inboxCount :
@@ -264,7 +266,7 @@ export class TaskInbox {
   }
 
   createRow(item, priority) {
-    const row = this.list.createEl("button", { cls: "dpc-inbox-row", attr: { title: item.path + ":" + (item.line + 1) + "\n" + item.raw } });
+    const row = this.list.createEl("button", { cls: "dpc-inbox-row", attr: { title: item.path + ":" + (item.line + 1) + "\n" + visibleTaskText(item.raw) } });
     row.dataset.inboxKey = item.key;
     const grip = row.createSpan({ cls: "dpc-inbox-grip" });
     setIcon(grip, priority === 3 ? "grip-vertical" : priority < 3 ? "arrow-up" : "arrow-down");
@@ -313,7 +315,7 @@ export class TaskInbox {
     const { rows } = target;
     const date = target.date ?? rows[0].date;
     const index = this.plugin.index;
-    if (rows.some(({ item }) => !index.inbox.get(item.path)?.some(row => row.key === item.key))) {
+    if (rows.some(({ item }) => !currentInboxItem(index, item))) {
       return new Notice("작업이 변경되었습니다. 다시 선택하세요.");
     }
     this.saving = true;

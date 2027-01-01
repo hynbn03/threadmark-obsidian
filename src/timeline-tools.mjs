@@ -1,7 +1,7 @@
 import { BLOCK_ID_PATTERN } from "./config.mjs";
 import { button } from "./controls.mjs";
 import { Notice, setIcon } from "obsidian";
-import { parsePlannerSummary, shiftDate } from "./tasks.mjs";
+import { parsePlannerSummary, shiftDate, visibleTaskText } from "./tasks.mjs";
 import { shiftBounds, shiftLimitMessage, timeLabel, formatMinutes, formatTimeRange, parseTimeRangeToMinutes, replaceOrPrependTimeRange } from "./time.mjs";
 import { availabilityIssue, gaps } from "./auto-plan.mjs";
 import { firstFreeSlot, parseQuickTask, formatQuickTask } from "./quick-task.mjs";
@@ -130,7 +130,7 @@ export class TimelineTools {
     const { title, area } = item.summary ?? parsePlannerSummary(item.raw);
     entry.label = title?.replace(BLOCK_ID_PATTERN, "") || area || "제목 없음";
     entry.time = timeLabel(item);
-    entry.terms = normalized([entry.label, item.raw, item.path, area, entry.time].join(" "));
+    entry.terms = normalized([entry.label, visibleTaskText(item.raw), item.path, area, entry.time].join(" "));
     const day = this.view.lanes ? item.date : "";
     shell.setAttribute("aria-label", [day, entry.time, entry.label, area, item.path].filter(Boolean).join(", "));
   }

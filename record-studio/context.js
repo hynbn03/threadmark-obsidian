@@ -23,7 +23,7 @@ function attributesMessage(items) {
   return "";
 }
 function common(fields) {
-  return Object.fromEntries(["$when","$time","$where","$geo","$eventRef","$eventDay","$extra","$task","$origin"].filter(k=>Object.hasOwn(fields,k)).map(k=>[k,fields[k]]));
+  return Object.fromEntries(["$when","$time","$where","$geo","$eventRef","$eventDay","$extra","$task","$origin","$activity"].filter(k=>Object.hasOwn(fields,k)).map(k=>[k,fields[k]]));
 }
 function inherit(row,filter) {
   if (filter.where) row.fields.$where=filter.where;
@@ -33,6 +33,14 @@ function inherit(row,filter) {
 }
 function visibleFields(fields) {
   const keys={$when:"일정",$time:"시간",$where:"장소"};
-  return Object.entries(fields).filter(([key])=>!["$task","$origin","$eventRef","$eventDay","$geo"].includes(key)).flatMap(([key,value])=>key==="$extra" ? (extras(fields)||[]) : [[keys[key]||key,value]]);
+  return Object.entries(fields).flatMap(([key,value])=>{
+    if(["$task","$origin","$eventRef","$eventDay","$geo","$activity"].includes(key))return [];
+    if(key==="$extra")return extras(fields)||[];
+    if(key==="$steps"){
+      const sheet=require("./sheets").describe(value,fields);
+      return sheet?[sheet]:[];
+    }
+    return [[keys[key]||key,value]];
+  });
 }
 module.exports={ axes, extras, attributesMessage, common, inherit, visibleFields };

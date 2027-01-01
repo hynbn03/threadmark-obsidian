@@ -2,6 +2,13 @@ import { BLOCK_ID_PATTERN, TASK_LINE_PATTERN } from "./config.mjs";
 import { normalizeRenderedText } from "./text.mjs";
 import { parsePlannerSummary, getDateFromTaskLine, hasTag } from "./tasks.mjs";
 import { parseTimeRangeToMinutes } from "./time.mjs";
+import { openComment } from "./task-text.mjs";
+
+// Survives card copies but not JSON: an old preview must never target a new
+// TFile that happens to have the same path, line number and Markdown.
+export const taskFile = Symbol();
+export const currentInboxItem = (index, item) => index.inbox.get(item.path)?.some(row =>
+  row.key === item.key && row[taskFile] === item[taskFile]);
 
 export function normalizePlannerSourcePath(value) {
   let path = String(value || "").trim();
@@ -64,13 +71,21 @@ export function canonicalPlannerSourceTitle(title) {
 
 export function* plannerMarkdownLines(lines) {
   let fence = "";
+  let comment;
   let frontmatter = lines[0]?.trim() === "---";
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index];
     if (frontmatter) {
-      if (index > 0 && /^(?:---|\.\.\.)$/.test(line.trim())) {
+      if (index > 0 && /^(?:---|\.\.\.)\s*$/.test(line)) {
         frontmatter = false;
       }
+      continue;
+    }
+    // Comment contents cannot open fences or become task sources. A line
+    // that crosses a boundary can't be moved on its own, even if it starts with a task.
+    if (comment) {
+      const end = line.indexOf(comment);
+      if (end >= 0) comment = openComment(line.slice(end + comment.length));
       continue;
     }
     const marker = line.match(/^[ \t]*(\x60{3,}|~{3,})(.*)$/);
@@ -81,12 +96,14 @@ export function* plannerMarkdownLines(lines) {
     } else if (marker) {
       fence = marker[1];
     } else {
-      yield index;
+      comment = openComment(line);
+      if (!comment) yield index;
     }
   }
 }
 
-export const blockedInsertion = "작업을 배치할 위치가 문서 속성이나 코드 블록 안입니다. 닫는 표시를 확인하세요.";
+export const blockedInsertion = "문서 속성, 코드 블록 또는 주석의 경계를 확인하세요. 원문은 변경하지 않았습니다.";
+export const missingDailyDate = "Daily note 파일명에서 YYYY-MM-DD 날짜를 찾지 못했습니다.";
 
 export function canInsertMarkdown(lines, at = lines.length) {
   // Probe the gap, not the following line: it might itself open or close a fence.
@@ -192,7 +209,14 @@ export function subtreeEnd(lines, start, limit = lines.length, keepBlanks = true
 
 export function getTaskDeleteRange(lines, from) {
   if (!Array.isArray(lines) || !TASK_LINE_PATTERN.test(lines[from])) return null;
-  return { from, to: subtreeEnd(lines, from, lines.length, false) };
+  const to = subtreeEnd(lines, from, lines.length, false);
+  return canExtract(lines, from, to) ? { from, to } : null;
+}
+
+// The root is a visible task. A descendant may open a block that ends
+// beyond the selected indentation or after a blank line.
+export function canExtract(lines, from, to) {
+  return to <= from + 1 || canInsertMarkdown(lines.slice(from, to));
 }
 
 export function getIndentWidth(line) {

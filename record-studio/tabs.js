@@ -17,15 +17,18 @@ function validView(v) {
     (v.rules===undefined || (Array.isArray(v.rules) && v.rules.every(r=>object(r) &&
       typeof r.key==="string" && r.key && typeof r.value==="string" && r.value && typeof r.exclude==="boolean")));
 }
+function validShelfItem(t) {
+  return object(t) && typeof t.id==="string" && typeof t.name==="string" &&
+    !!t.name.trim() && t.name.length<=48 && typeof t.icon==="string" && Object.hasOwn(icons,t.icon) &&
+    colors.includes(t.color) && [t.hidden,t.pinned].every(x=>x===undefined || typeof x==="boolean") &&
+    (builtin(t) || (/^tab-[a-z0-9-]+$/.test(t.id) && validView(t) &&
+      typeof t.table==="boolean" && typeof t.create==="string"));
+}
 function validShelf(s) {
   if(!object(s) || !Array.isArray(s.items))return false;
   const ids=new Set(), visible=new Set();
   for(const t of s.items) {
-    if(!object(t) || typeof t.id!=="string" || ids.has(t.id) || typeof t.name!=="string" ||
-      !t.name.trim() || t.name.length>48 || !Object.hasOwn(icons,t.icon) || !colors.includes(t.color) ||
-      [t.hidden,t.pinned].some(x=>x!==undefined && typeof x!=="boolean"))return false;
-    if(!builtin(t) && (!/^tab-[a-z0-9-]+$/.test(t.id) || !validView(t) ||
-      typeof t.table!=="boolean" || typeof t.create!=="string"))return false;
+    if(!validShelfItem(t) || ids.has(t.id))return false;
     ids.add(t.id);
     if(!t.hidden)visible.add(t.id);
   }
@@ -62,4 +65,4 @@ function refine(rows,rules,type) {
   if(rules.some(r=>!keys.has(r.key)))return [];
   return rows.filter(row=>row.type===type.id && rules.every(r=>(row.fields[r.key]===r.value)!==r.exclude));
 }
-module.exports={scopes,sorts,icons,colors,defaults,builtin,validView,validShelf,visible,startup,editShelf,eligible,refine};
+module.exports={scopes,sorts,icons,colors,defaults,builtin,validView,validShelfItem,validShelf,visible,startup,editShelf,eligible,refine};

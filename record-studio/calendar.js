@@ -15,7 +15,12 @@ function watch(view,reader) {
   if(view.reader===reader) return;
   view.unsubscribe?.();
   view.reader=reader;
-  view.unsubscribe=reader?.subscribe(()=>view.refresh());
+  view.unsubscribe=reader?.subscribe(clear=>{
+    view.request?.abort();
+    // Do not leave old calendar rows clickable during the delayed refresh.
+    if(clear===true)view.clearSchedule?.();
+    view.refresh();
+  });
 }
 function stop(view) {
   view.unsubscribe?.();
@@ -53,6 +58,7 @@ class ChooseRecord extends SuggestModal {
   onChooseSuggestion(row) {this.choose(row);}
 }
 
+const matchesEvent=(item,ref)=>!!ref&&!!item.ref&&(item.ref===ref||item.legacyRef===ref);
 function eventPlace(item) {
   return {title:item.title,geo:coordinates(item.geo),where:item.location||""};
 }
@@ -84,14 +90,14 @@ class EventDetails extends Modal {
       const result=root.createDiv({cls:"rs-trip-summary",attr:{role:"status"}});
       result.hidden=true;
     }
-    const linked=item.ref?p.rows.filter(r=>r.fields.$eventRef===item.ref):[];
+    const linked=item.ref?p.rows.filter(r=>matchesEvent(item,r.fields.$eventRef)):[];
     for(const row of linked) action(root,"notebook-pen","연결된 기록 열기: "+row.title,()=>p.edit(row),row.title);
     if(!item.ref) {
       root.createDiv({cls:"rs-hint",text:"고유 회차를 확인할 수 없어 연결할 수 없습니다."});
       return;
     }
     const attach=row=>{
-      if(row.fields.$eventRef && row.fields.$eventRef!==item.ref) {
+      if(row.fields.$eventRef && !matchesEvent(item,row.fields.$eventRef)) {
         new Notice("이미 연결된 일정이 있습니다. 기록에서 먼저 연결을 해제하세요.");
         return;
       }
@@ -114,6 +120,7 @@ function eventButton(list,p,item) {
 function showExternal(view,host,reader) {
   if(!reader) {watch(view,null);view.request?.abort();return;}
   const block=host.createDiv("rs-external");
+  view.clearSchedule=()=>block.remove();
   loadSchedule(view,reader,view.date,view.date,(items,sources)=>{
     statusLine(block,sources);
     if(items.length) block.createEl("h3",{text:"캘린더 · "+items.length});
@@ -188,6 +195,7 @@ class Agenda extends Modal {
     if(refresh && mode==="month" && this.month?.planner===planner && this.month?.today===localDay()
         && (!planner || planner.indexReady))return this.month.reload();
     this.month=null;
+    this.clearSchedule=null;
     this.map?.destroy();
     this.map=null;
     this.request?.abort();
@@ -287,16 +295,23 @@ class Agenda extends Modal {
         if(v.readOnly){
           eventButton(list,p,v);
           if(v.ref)list.lastChild.dataset.entry="event:"+v.ref;
-          if(v.ref && this.index.linked.has(v.ref)) list.lastChild.createSpan({text:"연결 기록 "+this.index.linked.get(v.ref).length+"건"});
+          const count=(this.index.linked.get(v.ref)?.length||0)+(this.index.linked.get(v.legacyRef)?.length||0);
+          if(count)list.lastChild.createSpan({text:"연결 기록 "+count+"건"});
           continue;
         }
         const el=list.createEl("button",{cls:"rs-agenda-row",attr:{type:"button"}});
         el.dataset.entry=v.task?"task:"+v.task.path+":"+v.task.id:"record:"+v.row.path;
         const review=v.kind!=="review" && v.row?.review===this.date?" · 복습":"";
-        const info=v.task?timeLabel(v.task):v.time||(v.kind==="plan"?"시간 미정":"");
+        const info=v.follow?(v.row.type==="medical-history"?"다음 진료일":"재시도 날짜"):
+          v.task?timeLabel(v.task):v.time||(v.kind==="plan"?"시간 미정":"");
         el.createEl("small",{text:[info,labels[v.kind]+review,v.where].filter(Boolean).join(" · ")});
-        el.createEl("strong",{text:v.task?taskTitle(v.task):v.row.title});
-        el.onclick=()=>v.task?require("./planner").desk(p,this.date,v.task):p.edit(v.row);
+        const step=v.step?.title?" · "+v.step.title+(v.step.count>1?" +"+(v.step.count-1):""):"";
+        el.createEl("strong",{text:v.task?taskTitle(v.task):v.row.title+step});
+        el.onclick=()=>{
+          if(v.task)return require("./planner").desk(p,this.date,v.task);
+          const edit=p.edit(v.row);
+          if(v.step)edit.sheet.open(v.step.index);
+        };
       }
       if(!rows.length && !feeds.some(s=>s.status!=="ready") && p.ready && (!planner||planner.indexReady))
         list.createDiv({cls:"rs-hint",text:"표시할 항목이 없습니다."});
@@ -312,8 +327,8 @@ class Agenda extends Modal {
       schedule=items;feeds=sources;status.empty();
       statusLine(status,sources);
       if(this.target) {
-        const found=items.find(i=>i.ref===this.target && i.date===this.date) ||
-          items.find(i=>i.ref===this.target && i.date.startsWith(this.date.slice(0,7)));
+        const found=items.find(i=>matchesEvent(i,this.target) && i.date===this.date) ||
+          items.find(i=>matchesEvent(i,this.target) && i.date.startsWith(this.date.slice(0,7)));
         if(found) {
           this.date=found.date;
           this.target=null;
@@ -328,6 +343,12 @@ class Agenda extends Modal {
       loadSchedule(this,planner?.scheduleReaderV1,days[0],days[41],update);
     };
     this.month={planner,today,reload};
+    this.clearSchedule=()=>{
+      schedule=schedule.filter(item=>item.kind!=="external");
+      feeds=[{status:"loading"}];
+      status.setText("일정 불러오는 중…");
+      paint();
+    };
     reload();
   }
 }

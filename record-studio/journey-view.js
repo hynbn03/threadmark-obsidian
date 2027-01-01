@@ -1,5 +1,5 @@
 const {Notice,setIcon}=require("obsidian");
-const {matches}=require("./model");
+const {textMatcher}=require("./model");
 const {action,strip,revealList}=require("./ui");
 const {openPlace,placeFor,drawMap}=require("./places");
 const {Directions}=require("./directions");
@@ -39,7 +39,7 @@ function placeBrowser(body,p,places,state,where) {
   },state);
   const list=region.createDiv("rs-place-list");
   const rows=new Map();
-  let pending,items=[];
+  let pending=false,items=[],renderedPage;
   const size=50;
   function routeCount(){
     const tab=buttons.get("route"),count=state.files.length;
@@ -118,8 +118,8 @@ function placeBrowser(body,p,places,state,where) {
       radius.onchange=()=>{state.radius=Number(radius.value);state.page=0;refresh();tools.querySelector("select").focus();};
     }
   }
-  function renderPlace(item) {
-    const el=list.createDiv("rs-place-row");
+  function renderPlace(parent,item) {
+    const el=parent.createDiv("rs-place-row");
     if(item.geo) {
       const pin=el.createEl("button",{cls:"rs-pin",text:String(item.number),attr:{"aria-label":"지도에서 보기: "+item.title}});
       pin.onclick=()=>select(item);
@@ -149,23 +149,25 @@ function placeBrowser(body,p,places,state,where) {
     mark(state.files.includes(item.file));
   }
   function showPage(){
-    list.empty();
+    const page=list.ownerDocument.createElement("div");
     rows.clear();
     const count=Math.ceil(items.length/size);
     state.page=Math.max(0,Math.min(state.page||0,count-1));
+    renderedPage=state.page;
     const start=state.page*size;
     const nearby=state.mode==="near" && state.center;
     if(count>1){
-      const bar=strip(list,"rs-place-pages");
+      const bar=strip(page,"rs-place-pages");
       action(bar,"chevron-left","이전 장소 목록",()=>turn(-1)).disabled=!start;
       bar.createSpan({text:(start+1)+"~"+Math.min(start+size,items.length)+" / "+items.length,attr:{role:"status"}});
       action(bar,"chevron-right","다음 장소 목록",()=>turn(1)).disabled=start+size>=items.length;
-    }else if(items.length)list.createDiv({cls:"rs-place-total",attr:{role:"status"},
+    }else if(items.length)page.createDiv({cls:"rs-place-total",attr:{role:"status"},
       text:(nearby?"직선거리순":"장소")+" · "+items.length+"건"});
-    if(!items.length)list.createDiv({cls:"rs-hint",text:nearby?"반경 안에 기록이 없습니다." : "표시할 장소가 없습니다."});
-    for(const item of items.slice(start,start+size))renderPlace(item);
-    if(start+size<items.length)action(list,"arrow-right","다음 장소 이어 보기",()=>turn(1),"다음 장소");
+    if(!items.length)page.createDiv({cls:"rs-hint",text:nearby?"반경 안에 기록이 없습니다." : "표시할 장소가 없습니다."});
+    for(const item of items.slice(start,start+size))renderPlace(page,item);
+    if(start+size<items.length)action(page,"arrow-right","다음 장소 이어 보기",()=>turn(1),"다음 장소");
     markRows();
+    list.replaceChildren(...page.childNodes);
   }
   function turn(delta){
     state.page+=delta;
@@ -253,22 +255,26 @@ function placeBrowser(body,p,places,state,where) {
       query.focus();
     },"방문지 추가");
   }
-  function refresh(keepView=false) {
-    cancelAnimationFrame(pending);
-    pending=null;
+  function refresh(keepView=false,fromQuery=false) {
+    pending=false;
     if(state.center?.file){
       const updated=located.get(state.center.file);
       state.center=updated?{file:updated.file,title:updated.title,geo:updated.geo}:null;
     }
     const {mode,center,files}=state;
     const route=mode==="route",near=mode==="near";
+    const keyword=query.value.trim();
+    const match=keyword && !route && textMatcher(keyword);
+    const filtered=match?entries.filter(e=>match(e.search)):entries;
+    // A longer query often gives exactly the same hits. Preserve zoom, focus
+    // and node identities, but never reuse a different page or list mode.
+    if(fromQuery && mode==="all" && renderedPage===0 &&
+      filtered.length===items.length && filtered.every((e,i)=>items[i]===e))return;
+    const scroll=list.scrollTop;
     for(const [key,btn] of buttons)btn.ariaPressed=String(key===mode);
     routeCount();
     query.hidden=route;
     toolbar();
-    const scroll=list.scrollTop;
-    const keyword=query.value.trim();
-    const filtered=route || !keyword?entries:entries.filter(e=>matches(e.search,keyword));
     items=route?files.map((file,i)=>{
       const item=located.get(file);
       return item && {...item,order:i+1};
@@ -277,13 +283,15 @@ function placeBrowser(body,p,places,state,where) {
     map.update(items,{route,connect:route && files.length===items.length,origin:!route && center?.geo,keepView,selected});
     if(route){rows.clear();list.empty();routePanel(items);markRows();}
     else showPage();
-    list.scrollTop=keepView?scroll:0;
+    if(scroll)list.scrollTop=keepView?scroll:0;
   }
+  const runSearch=()=>{if(pending)refresh(false,true);};
   query.oninput=()=>{
     state.search=query.value;
     state.page=0;
-    cancelAnimationFrame(pending);
-    pending=requestAnimationFrame(()=>refresh());
+    if(pending)return;
+    pending=true;
+    queueMicrotask(runSearch);
   };
   query.onkeydown=list.onkeydown=e=>{
     if(e.isComposing || e.keyCode===229 || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || state.mode==="route")return;
@@ -292,7 +300,7 @@ function placeBrowser(body,p,places,state,where) {
     if(!["ArrowDown","ArrowUp"].includes(e.key))return;
     e.preventDefault();
     e.stopPropagation();
-    if(fromQuery && pending!=null)refresh();
+    if(fromQuery)runSearch();
     const buttons=[...list.querySelectorAll(".rs-place-title")];
     const i=buttons.indexOf(e.target)+(e.key==="ArrowDown"?1:-1);
     if(i<0 && state.page){turn(-1);list.querySelectorAll(".rs-place-title")[size-1]?.focus();}
@@ -301,6 +309,6 @@ function placeBrowser(body,p,places,state,where) {
     else buttons[i]?.focus();
   };
   refresh(!!state.camera);
-  return {create,sync,destroy(){cancelAnimationFrame(pending);map.destroy();}};
+  return {create,sync,destroy(){pending=false;map.destroy();}};
 }
 module.exports={placeBrowser};

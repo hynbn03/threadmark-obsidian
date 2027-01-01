@@ -1,6 +1,6 @@
 import { MarkdownView, Notice } from "obsidian";
 import { consume, rangesOverlap, getPlannerBlockTimeRange, getPlannerBlockShell } from "./dom.mjs";
-import { getPlannerListParent, hasPlannerHeadingBetween, subtreeEnd, getIndentWidth } from "./source.mjs";
+import { blockedInsertion, canExtract, canInsertMarkdown, getPlannerListParent, hasPlannerHeadingBetween, subtreeEnd, getIndentWidth } from "./source.mjs";
 import { clampMinutes, formatMinutes, formatTimeRange, replaceOrPrependTimeRange, resizeLimits, snapMinutesValue, snapDeltaMinutesValue, shiftTimeRange, minutesToTimelineY, timelineYToMinutes, inferTimelineZoomLevel } from "./time.mjs";
 
 function gridDeltaY(state, event) {
@@ -295,6 +295,10 @@ export const dragActions = {
     return this.updatePlannerFile(source.file, source.snapshot, (nextLines) => {
       const end = subtreeEnd(lines, source.line);
       let index = before ? target.line : subtreeEnd(lines, target.line);
+      if (!canExtract(lines, source.line, end) || (!before && !canInsertMarkdown(lines, index))) {
+        new Notice(blockedInsertion);
+        return null;
+      }
       // Keep loose-list separators between siblings, not at the head or tail of the list.
       let from = source.line, to = end;
       if (index > end) {

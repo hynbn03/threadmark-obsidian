@@ -1,7 +1,8 @@
-import { buildTaskLine, formatLocalDate, parsePlannerSummary } from "./tasks.mjs";
+import { buildTaskLine, formatLocalDate, parsePlannerSummary, removeMarkerTags } from "./tasks.mjs";
+import { taskSurface } from "./task-text.mjs";
 import { clockEnd, parseTimeToMinutes, formatTimeRange } from "./time.mjs";
 import { quickShortcut } from "./shortcuts.mjs";
-import { explicitArea } from "./area-defaults.mjs";
+import { explicitArea, withoutArea } from "./area-defaults.mjs";
 import { koreanSchedule } from "./korean-input.mjs";
 import { gaps } from "./auto-plan.mjs";
 
@@ -21,7 +22,7 @@ export function parseQuickTask(value, date, settings, now = new Date()) {
   let timeRange = "";
   let natural = false;
   const duration = settings.defaultTaskMinutes;
-  if (/[\r\n]|⏳|\b(?:scheduled|start)::/i.test(title)) {
+  if (/[\r\n]/.test(title) || /⏳|\b(?:scheduled|start)::/i.test(taskSurface(title))) {
     throw Error("예약 날짜는 타임라인에서 선택하세요.");
   }
   let shortcut = quickShortcut(title, settings);
@@ -52,12 +53,12 @@ export function parseQuickTask(value, date, settings, now = new Date()) {
     if (shortcut) title = shortcut.rest;
   }
   const explicit = explicitArea(title);
-  if ((title.match(/(?:^|\s)#area\/[^\s#]+/g) || []).length > 1) throw Error("분류는 하나만 지정하세요.");
+  if ((taskSurface(title).match(/(?:^|\s)#area\/[^\s#]+/g) || []).length > 1) throw Error("분류는 하나만 지정하세요.");
   if (shortcut && (explicit || /^;\S/.test(title))) throw Error("분류는 하나만 지정하세요.");
   const area = shortcut?.area || explicit;
-  if (explicit) title = title.replace(/(^|\s)#area\/[^\s#]+/, "$1").trim();
-  title = title.replace(/(^|\s)#task(?=\s|$)/g, "$1").trim();
-  if (/\b\d{1,2}:\d{2}\b|\b\d{1,2}\.\d{2}\s*[-–—]\s*\d{1,2}\.\d{2}\b/.test(title)) {
+  if (explicit) title = withoutArea(title);
+  title = removeMarkerTags(title, ["#task"]).trim();
+  if (/\b\d{1,2}:\d{2}\b|\b\d{1,2}\.\d{2}\s*[-–—]\s*\d{1,2}\.\d{2}\b/.test(taskSurface(title))) {
     throw Error("시간은 제목 앞에 입력하세요.");
   }
   if (!parsePlannerSummary(title).title) throw Error("작업 제목을 입력하세요.");

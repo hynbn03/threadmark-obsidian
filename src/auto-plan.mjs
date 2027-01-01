@@ -1,11 +1,13 @@
 import { formatLocalDate, isValidPlannerDate, shiftDate } from "./tasks.mjs";
 import { TIME_RANGE_CAPTURE_PATTERN } from "./config.mjs";
+import { taskSurface } from "./task-text.mjs";
 import { parseTimeToMinutes, taskLength } from "./time.mjs";
 
 export const levels = ["최우선", "높음", "중간", "보통", "낮음", "최저"];
 const ranks = new Map([["🔺", 0], ["⏫", 1], ["🔼", 2], ["🔽", 4], ["⏬", 5]]);
 
 export function priorityOf(raw) {
+  raw = taskSurface(raw);
   const marker = raw.match(/[🔺⏫🔼🔽⏬]/u)?.[0];
   if (marker) return ranks.get(marker);
   const value = raw.match(/[\[(]priority::\s*([a-z가-힣]+)\s*[\])]/i)?.[1]?.toLowerCase();
@@ -14,7 +16,7 @@ export function priorityOf(raw) {
 }
 
 function deadline(raw) {
-  const date = raw.match(/(?:📅|[\[(]due::)\s*(\d{4}-\d{2}-\d{2})/i)?.[1];
+  const date = taskSurface(raw).match(/(?:📅|[\[(]due::)\s*(\d{4}-\d{2}-\d{2})/i)?.[1];
   return date && isValidPlannerDate(date) ? date : "";
 }
 
@@ -58,6 +60,7 @@ export function freeWindows(days, { from, until, snap, buffer = 0, now = new Dat
 // The day index clips overnight ranges at 24:00. Do not write the clipped
 // duration back to the source, or guess which of two ranges should move.
 function protectedRange(raw, end) {
+  raw = taskSurface(raw);
   const range = raw.match(TIME_RANGE_CAPTURE_PATTERN);
   if (!range) return false;
   const until = parseTimeToMinutes(range[2]);

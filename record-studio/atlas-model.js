@@ -34,11 +34,33 @@ function recordIndex(rows,byId) {
   for(const row of rows) {
     const {when,time,where}=contextOf(row,byId.get(row.type));
     const geo=row.fields.$geo?coordinates(row.fields.$geo):null;
-    if(!geo && !where && !when && !row.review && !row.fields.$eventRef && !row.fields.map)continue;
+    const follow=row.type==="medical-history"?row.fields.next:row.type==="skill-session"?row.fields["detail-retry"]:"";
+    if(!geo && !where && !when && !isDate(follow) && !row.review && !row.fields.$eventRef && !row.fields.map && !row.fields.$steps)continue;
     const base={row,where,geo};
     if(geo || where || mapLink(row.fields.map)) places.push(base);
     if(row.fields.$eventRef) add(linked,row.fields.$eventRef,base);
-    if(when) add(dates,when,{...base,time,kind:Object.hasOwn(row.fields,"$when")?"plan":"record"});
+    const scheduled=new Map();
+    if(row.fields.$steps){
+      const {decode,calculate}=require("./sheets");
+      const steps=decode(row.fields.$steps,row.type);
+      if(steps){
+        const {mode}=require("./sheet-profiles").profile(row.type);
+        if(mode==="route"){
+          for(const d of calculate(row.type,steps,{...row.fields,$when:when}).days.values())
+            if(d.date)scheduled.set(d.date,d);
+        }else if(mode==="action"){
+          steps.forEach((r,index)=>{
+            if(!isDate(r.date)||r.done)return;
+            if(!scheduled.has(r.date))scheduled.set(r.date,{title:r.title,index,count:0});
+            scheduled.get(r.date).count++;
+          });
+        }
+      }
+    }
+    for(const [date,step] of scheduled)
+      add(dates,date,{...base,step,kind:"plan",time:step.time||(date===when?time:"")});
+    if(when&&!scheduled.has(when))add(dates,when,{...base,time,kind:Object.hasOwn(row.fields,"$when")?"plan":"record"});
+    if(isDate(follow)&&follow!==when)add(dates,follow,{...base,time:"",kind:"plan",follow:true});
     if(row.review) add(dates,row.review,{...base,kind:"review"});
   }
   const index={dates,linked,places};

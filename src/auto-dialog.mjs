@@ -1,4 +1,5 @@
 import { shiftDate } from "./tasks.mjs";
+import { currentInboxItem } from "./source.mjs";
 import { button, dropdown } from "./controls.mjs";
 import { Modal, setIcon } from "obsidian";
 import { autoPlan, availabilityIssue, levels } from "./auto-plan.mjs";
@@ -108,7 +109,7 @@ export class AutoDialog extends Modal {
     const dates = this.rangeSelect?.value === "day" ? [this.day] : this.dates;
     if (view.closed || dates.some(date => !view.showsDate(date))) throw Error("표시 날짜가 바뀌었습니다. 작업함에서 다시 선택하세요.");
 
-    if (items.some(item => !index.inbox.get(item.path)?.some(row => row.key === item.key))) {
+    if (items.some(item => !currentInboxItem(index, item))) {
       throw Error("원문이 바뀌었습니다. 작업함에서 다시 선택하세요.");
     }
     const from = clockMinutes(this.from.value);

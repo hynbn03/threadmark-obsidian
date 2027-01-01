@@ -12,6 +12,33 @@ function localTime(value, property) {
   return value.toJSDate();
 }
 
+// An export can name an IANA zone without embedding VTIMEZONE. In that case
+// ical.js expands floating wall times; compare UTC boundaries on that same clock.
+function seriesTime(value, prop, base) {
+  if (!base || !value || value.isDate) return value;
+  const start = base.getFirstValue(), zone = base.getParameter("tzid");
+  if (start.isDate || (start.zone === value.zone && zone === prop?.getParameter("tzid"))) return value;
+  if (value.zone === ICAL.Timezone.localTimezone && !prop?.getParameter("tzid")) return value;
+  const instant = localTime(value, prop);
+  if (start.zone !== ICAL.Timezone.localTimezone)
+    return ICAL.Time.fromJSDate(instant, true).convertToZone(start.zone);
+  if (!zone) return value;
+  const local = new TZDateMini(+instant, zone);
+  if (!Number.isFinite(+local)) throw Error("Invalid series date");
+  return new ICAL.Time({ year: local.getFullYear(), month: local.getMonth()+1, day: local.getDate(),
+    hour: local.getHours(), minute: local.getMinutes(), second: local.getSeconds(), isDate: false });
+}
+
+function alignBounds(component, base) {
+  if (!base?.getParameter("tzid") || base.getFirstValue().zone !== ICAL.Timezone.localTimezone) return;
+  for (const prop of component.getAllProperties("exdate"))
+    prop.setValues(prop.getValues().map(value => seriesTime(value, prop, base)));
+  for (const prop of component.getAllProperties("rrule")) {
+    const rule = prop.getFirstValue();
+    if (rule.until) rule.until = seriesTime(rule.until, null, base);
+  }
+}
+
 const nextDay = day => new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1);
 const minute = d => d.getHours() * 60 + d.getMinutes();
 const cancelled = component => component.getFirstPropertyValue("status") === "CANCELLED";
@@ -36,8 +63,11 @@ export function readCalendar(text, months, details = false, untitled = "제목 �
     const group = events.get(uid) || new Map();
     events.set(uid, group);
     try {
-      const rid = component.getFirstPropertyValue("recurrence-id");
-      const key = rid ? rid.toString() : "";
+      const original = component.getFirstProperty("recurrence-id");
+      const rid = original?.getFirstValue();
+      const absolute = rid && !rid.isDate && (original.getParameter("tzid") || rid.zone !== ICAL.Timezone.localTimezone);
+      const key = absolute ? +localTime(rid, original) : rid?.toString() || "";
+      if (Number.isNaN(key)) throw Error("Invalid exception date");
       const seq = item => item.getFirstPropertyValue("sequence") || 0;
       if (!group.has(key) || seq(component) >= seq(group.get(key))) group.set(key, component);
     } catch { skipped++; }
@@ -47,7 +77,7 @@ export function readCalendar(text, months, details = false, untitled = "제목 �
     if (master && cancelled(master)) continue;
     const excluded = new Set();
     for (const [key, component] of group) {
-      if (!key) continue;
+      if (key === "") continue;
       const prop = component.getFirstProperty("recurrence-id");
       excluded.add(+localTime(prop.getFirstValue(), prop));
     }
@@ -63,19 +93,28 @@ export function readCalendar(text, months, details = false, untitled = "제목 �
         const geo = component.getFirstProperty("geo") || master?.getFirstProperty("geo");
         const uid = component.getFirstPropertyValue("uid");
         const original = component.getFirstProperty("recurrence-id");
+        const base = master?.getFirstProperty("dtstart");
         const put = (start, end) => {
           const from = localTime(start, startProp);
           const to = localTime(end, endProp);
           if (!Number.isFinite(+from) || !Number.isFinite(+to) || to < from) throw Error("Invalid date");
-          if (!key && (excluded.has(+from) || group.has(start.toString()))) return;
+          if (key === "" && (excluded.has(+from) || group.has(start.toString()))) return;
           if (+from === +to) to.setMinutes(to.getMinutes() + 1);
           if (to <= first || from >= limit) return;
-          let identity;
+          let identity, legacyIdentity;
           if (details && uid) {
             // A moved exception belongs to its original wall-clock slot, not its new day.
             const slot = original?.getFirstValue() || (event.isRecurring() ? start : null);
             const zone = (original || startProp).getParameter("tzid") || "";
             identity = JSON.stringify([uid, slot?.toString() || "", slot && !slot.isDate ? zone : ""]);
+            if (original && base && !slot.isDate) {
+              const series = seriesTime(slot, original, base);
+              const canonical = JSON.stringify([uid, series.toString(), base.getParameter("tzid") || ""]);
+              if (canonical !== identity) {
+                legacyIdentity = identity;
+                identity = canonical;
+              }
+            }
           }
           for (const [lo, hi] of windows) {
             if (from >= hi || to <= lo) continue;
@@ -87,16 +126,18 @@ export function readCalendar(text, months, details = false, untitled = "제목 �
               const row = { date: formatLocalDate(d), title, location,
                 start: start.isDate ? null : a, end: start.isDate ? null : b };
               if (details) Object.assign(row, { identity, geo: geo?.toICALString().split(":").pop().replace(";", ",") });
+              if (legacyIdentity) row.legacyIdentity = legacyIdentity;
               rows.push(row);
               if (rows.length > 20000) throw Error("Limit exceeded");
             }
           }
         };
-        if (key || !event.isRecurring()) {
+        if (key !== "" || !event.isRecurring()) {
           put(event.startDate, event.endDate);
           continue;
         }
         // Expand only as far as requested, including exceptions moved in from outside the window.
+        alignBounds(component, startProp);
         const iterator = event.iterator();
         const duration = event.duration;
         let count = 0;
@@ -125,19 +166,25 @@ export async function readOccurrences(text, months, untitled) {
   const encoder = globalThis.crypto?.subtle && typeof TextEncoder !== "undefined" && new TextEncoder();
   const keys = new Map();
   const seen = new Map();
+  const reference = async id => {
+    const bytes = await crypto.subtle.digest("SHA-256", encoder.encode(id));
+    const ref = Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, "0")).join("");
+    keys.set(id, ref);
+    return ref;
+  };
   for (const row of result.rows) {
-    const id = row.identity;
+    const { identity, legacyIdentity } = row;
     delete row.identity;
-    if (!id || !encoder) continue;
-    if (!keys.has(id)) {
-      const bytes = await crypto.subtle.digest("SHA-256", encoder.encode(id));
-      keys.set(id, Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, "0")).join(""));
-    }
-    const key = keys.get(id);
+    delete row.legacyIdentity;
+    if (!identity || !encoder) continue;
+    const key = keys.get(identity) || await reference(identity);
     const daily = key + ":" + row.date;
-    if (seen.has(daily)) delete seen.get(daily).ref;
-    else {
+    if (seen.has(daily)) {
+      delete seen.get(daily).ref;
+      delete seen.get(daily).legacyRef;
+    } else {
       row.ref = key;
+      if (legacyIdentity) row.legacyRef = keys.get(legacyIdentity) || await reference(legacyIdentity);
       seen.set(daily, row);
     }
   }

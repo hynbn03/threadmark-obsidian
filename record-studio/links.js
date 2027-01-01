@@ -63,6 +63,12 @@ function sourceBody(row) {
   const body=owned ? row.body.slice(old.length).replace(/^\r?\n/,"") : row.body;
   return {owned,body};
 }
+// Read only the original generated link, never an arbitrary link in the text.
+function sourceAnchor(row) {
+  const line=stamp(row).line;
+  const id=line?.match(/#(?:\^|%5[Ee])([A-Za-z0-9-]+)(?:\]\]|\))$/)?.[1];
+  return id ? "^"+id : null;
+}
 function rebind(row,file,line="") {
   const fields={...row.fields};
   const {owned,body}=sourceBody(row);
@@ -87,14 +93,17 @@ function checkLinks(vault,row,refs) {
 function snapshot(editor,file) {
   return {path:file.path,text:editor.getValue(),start:{...editor.getCursor("from")},pos:{...editor.getCursor("to")}};
 }
-function insertAt(app,editor,file,before,target,link) {
-  const {path,text,pos}=before;
-  const cursor=editor.getCursor("to"),start=editor.getCursor("from");
+function sameEditor(app,editor,file,before) {
   const active=app.workspace.activeEditor;
   if(app.workspace.getActiveFile()!==file || (active?.editor && active.editor!==editor) ||
-     current(app.vault,path)!==file || current(app.vault,target.path)!==target || file===target ||
-     start.line!==before.start.line || start.ch!==before.start.ch || editor.getValue()!==text || cursor.line!==pos.line || cursor.ch!==pos.ch)
-    throw Error("노트 또는 커서 위치가 바뀌었습니다. 다시 선택하세요.");
+     current(app.vault,before.path)!==file)return false;
+  const cursor=editor.getCursor("to"),start=editor.getCursor("from");
+  return start.line===before.start.line && start.ch===before.start.ch &&
+    cursor.line===before.pos.line && cursor.ch===before.pos.ch && editor.getValue()===before.text;
+}
+function insertionLine(app,editor,file,before) {
+  if(!sameEditor(app,editor,file,before))throw Error("노트 또는 커서 위치가 바뀌었습니다. 다시 선택하세요.");
+  const {text,pos}=before;
   const lines=text.replace(/^\ufeff/,"").split(/\r?\n/);
   if(/^---\s*$/.test(lines[0]) && !lines.slice(1,pos.line).some(s=>/^(?:---|\.\.\.)\s*$/.test(s)))
     throw Error("속성 영역이 아닌 본문에 커서를 놓으세요.");
@@ -110,10 +119,17 @@ function insertAt(app,editor,file,before,target,link) {
   if(prefix.endsWith("!") || prefix.lastIndexOf("[[")>prefix.lastIndexOf("]]") ||
     (prefix.match(/\x60+/g)||[]).length%2)
     throw Error("코드나 링크 안이 아닌 일반 본문에 커서를 놓으세요.");
-  if(lines[pos.line].includes(link) || app.metadataCache?.getFileCache(file)?.links?.some(l=>
-    l.position.start.line===pos.line && lines[pos.line].includes(l.original) &&
+  return lines[pos.line];
+}
+function insertAt(app,editor,file,before,target,link) {
+  const {path,pos}=before;
+  const line=insertionLine(app,editor,file,before);
+  if(current(app.vault,target.path)!==target || file===target)
+    throw Error("노트 또는 커서 위치가 바뀌었습니다. 다시 선택하세요.");
+  if(line.includes(link) || app.metadataCache?.getFileCache(file)?.links?.some(l=>
+    l.position.start.line===pos.line && line.includes(l.original) &&
     app.metadataCache.getFirstLinkpathDest(l.link.split("#")[0],path)===target))
     throw Error("이 줄에는 이미 기록 링크가 있습니다.");
   editor.replaceRange(link,pos);
 }
-module.exports={sourceBody,movedSource,current,inspect,observe,linkFor,attach,rebind,checkLinks,snapshot,insertAt};
+module.exports={sourceBody,sourceAnchor,movedSource,current,inspect,observe,linkFor,attach,rebind,checkLinks,snapshot,sameEditor,insertAt,insertionLine};

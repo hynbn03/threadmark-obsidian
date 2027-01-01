@@ -2,6 +2,7 @@ import { BLOCK_ID_PATTERN, UNCATEGORIZED_AREA, TIME_RANGE_CAPTURE_PATTERN, TASK_
 import { normalizeAreaKey } from "./areas.mjs";
 import { areaInsertRange } from "./area-defaults.mjs";
 import { escapeRegExp } from "./text.mjs";
+import { mapTaskText, openComment, taskSurface } from "./task-text.mjs";
 import { INACTIVE_COPY, canInsertMarkdown, isSourceTask, plannerHeadingLines, plannerMarkdownLines, subtreeEnd, rootTasks } from "./source.mjs";
 import { normalizeDuplicateTitle, parsePlannerSummary, hasPlannerTag, hasTag } from "./tasks.mjs";
 import { prependTaskField, taskClock } from "./time.mjs";
@@ -28,6 +29,7 @@ export function ensureTodoSection(lines, name, headings = plannerHeadingLines(li
 }
 
 export function insertTaskLines(lines, taskLine, name, areas, areaHeading) {
+  if (openComment(taskLine)) return null;
   const headings = plannerHeadingLines(lines);
   const existing = headingRange(headings, 2, name);
   if (!existing && !canInsertMarkdown(lines)) return null;
@@ -120,7 +122,7 @@ export function collectTopLevelTaskBlocks(lines, from = 0, to = lines.length, op
 export function createTaskBlockInfo(text, from, originalIndex) {
   const firstLine = String(text || "").split("\n")[0] || "";
   const summary = parsePlannerSummary(firstLine);
-  const { start } = taskClock(firstLine, true);
+  const { start } = taskClock(firstLine);
   return {
     area: summary.area || UNCATEGORIZED_AREA,
     firstLine,
@@ -144,18 +146,18 @@ export function taskBlockMatchesDate(block, date) {
   if (!date) {
     return true;
   }
-  return block.text.includes(date) || /#(?:today|timeline)\b/.test(block.text);
+  return block.text.split("\n").some(line => {
+    const surface = taskSurface(line);
+    return surface.includes(date) || /#(?:today|timeline)\b/.test(surface);
+  });
 }
 
 export function isPlannerTaskLine(line, date = "") {
   if (!TASK_LINE_PATTERN.test(String(line || ""))) {
     return false;
   }
-  return (
-    hasPlannerTag(line) ||
-    (date && line.includes(date)) ||
-    TIME_RANGE_CAPTURE_PATTERN.test(line)
-  );
+  const surface = taskSurface(line);
+  return hasPlannerTag(line, surface) || (date && surface.includes(date)) || TIME_RANGE_CAPTURE_PATTERN.test(surface);
 }
 
 export function sortedPlannerHeading(mode, todoHeading) {
@@ -202,5 +204,5 @@ export function ensureTaskTag(line) {
 }
 
 export function removeTaskTag(line) {
-  return line.replace(/(^|\s)#task(?=\s|$)[ \t]?/g, "$1").trimEnd();
+  return mapTaskText(line, part => part.replace(/(^|\s)#task(?=\s|$)[ \t]?/g, "$1")).trimEnd();
 }

@@ -1094,6 +1094,116 @@ const extended = [
   }),
 ];
 
+// Plan times belong to reminders. A care entry never assumes a dose was taken.
+function dose(injection) {
+  return define(injection?"injection":"medication",injection?"주사 기록":"복약 기록","건강",
+    injection?"syringe":"pill","#AB608B",[
+      text("medicine","제품명",injection?"예: 마운자로":"처방전·포장에 적힌 이름"),
+      select("state","기록 구분",["실시","건너뜀","확인 필요"]),
+      text("actual","실제 시각","HH:mm"),
+      today("day","기록일"),text("dose","실제 사용량과 단위","직접 확인한 값만"),
+      injection?text("site","주사 부위","위치와 좌우"):text("route","복용 방법","제형과 복용 상황"),
+      text("scheduled","예정 시각","HH:mm")
+    ],{
+      deep:[detail("order","처방 출처","처방일 또는 문서 링크"),
+        detail("lot","제조번호","포장에 표시된 번호"),
+        note("response","이후 관찰","시작 시각, 지속 시간, 변화")],
+      expert:[["source","확인 근거","직접 기록","보호자 기록","문서 확인","불확실"],
+        ["context","함께 기록할 상황","같은 날의 식사·활동·다른 약"],
+        ["question","상담 질문","다음 진료에서 확인할 점"]],
+      headings:{more:"실시 내역",deep:"출처와 관찰",expert:"상담 준비"},
+      workflow:["사용 이력 확인","medicine day state actual dose "+(injection?"site":"route")+" detail-response expert-question",
+        "알림과 실제 사용 기록을 구분했나요?",
+        "medical-history detail-response:symptoms expert-question:questions"]
+    });
+}
+extended.push(
+  define("workout","운동 기록","운동","dumbbell","#218772",[
+    text("exercise","운동 종목","한 동작 또는 활동"),number("minutes","운동 시간(분)"),today("day","운동일"),
+    number("sets","세트 수"),number("reps","세트당 반복"),number("kg","중량(kg)")
+  ],{
+    deep:[detail("split","세트별 변화","무게·횟수가 다르면 따로 기록"),count("rest","휴식(초)"),detail("effort","체감 강도","세트 전후 느낌")],
+    expert:[["focus","운동 초점","근력","지구력","유연성","회복"],
+      ["form","자세 점검","가동 범위와 흔들림"],["next","다음 시도","다시 확인할 동작과 조건"]],
+    headings:{more:"세트 구성",deep:"부하와 휴식",expert:"동작 점검"},
+    workflow:["운동량 확인","exercise day minutes sets reps kg detail-split expert-form","세트마다 같은 무게와 횟수였나요?","routine exercise:habit expert-next:note"]
+  }),
+  define("running","러닝 기록","운동","footprints","#16857C",[
+    number("km","거리(km)"),number("minutes","이동 시간(분)"),number("seconds","추가 초"),
+    today("day","러닝 날짜"),text("course","코스","장소 또는 코스 이름"),number("ascent","누적 상승(m)")
+  ],{
+    deep:[count("pulse","평균 심박수(bpm)"),count("cadence","평균 케이던스(spm)"),note("laps","구간 기록","구간별 거리와 시간")],
+    expert:[["kind","러닝 유형","가벼운 달리기","장거리","인터벌","대회"],
+      ["terrain","노면과 날씨","경사, 바람, 기온"],["next","다음 비교","같은 코스에서 비교할 기준"]],
+    headings:{more:"날짜와 코스",deep:"구간 분석",expert:"주행 조건"},
+    workflow:["러닝 페이스","day course km minutes seconds detail-laps expert-terrain","정지 시간을 제외한 이동 시간인가요?","workout course:exercise expert-next:expert-next"]
+  }),
+  define("medical-history","병력과 진료","건강","stethoscope","#9871AE",[
+    text("event","진료·사건명","진료, 수술, 검사, 알레르기 등"),date("day","발생·진료일"),
+    long("symptoms","증상과 경과","관찰한 사실과 시간순 변화"),
+    text("provider","기관·진료과","진료 기관"),long("findings","진료 결과","문서에 기재된 진단과 소견"),
+    date("next","다음 진료일"),long("questions","다음 질문","의료진과 확인할 내용")
+  ],{
+    deep:[note("tests","검사와 단위","검사일, 결과, 단위, 보고서 기준 범위"),note("allergy","알레르기·반응","대상, 시점, 반응, 확인 여부"),detail("file","근거 문서","검사 결과 또는 진료 기록 링크")],
+    expert:[["source","기록 근거","본인 관찰","진료 문서","검사 보고서","가족력"],
+      ["change","치료 변경","기존 기록과 달라진 점 및 날짜"],["plan","추적 계획","전달받은 일정과 확인할 사항"]],
+    headings:{more:"진료 내역",deep:"검사와 근거",expert:"경과 추적"},
+    workflow:["진료 준비표","event day symptoms findings next questions detail-allergy detail-tests expert-plan","관찰한 내용과 문서상의 소견을 구분했나요?","medical-history questions:questions expert-plan:symptoms"]
+  }),
+  dose(false),dose(true),
+  define("meal","식단 기록","건강","utensils","#BC8039",[
+    select("slot","식사 구분",["아침","점심","저녁","간식","기타"]),
+    long("food","음식과 분량","먹은 양과 재료"),today("day","식사일"),
+    number("kcal","열량(kcal)"),number("carbs","탄수화물(g)"),number("protein","단백질(g)"),number("fat","지방(g)")
+  ],{
+    deep:[count("fiber","식이섬유(g)"),count("sodium","나트륨(mg)"),count("water","물(ml)")],
+    expert:[["basis","영양 정보 출처","제품 표시","직접 계산","추정","미확인"],
+      ["context","식사 맥락","식사 시각, 허기, 포만감"],["response","식후 관찰","관찰 시각과 느낌"]],
+    headings:{more:"주요 영양소",deep:"영양과 수분",expert:"섭취 맥락"},
+    workflow:["식사 대조","day slot food kcal protein detail-fiber detail-sodium expert-basis","한 끼 섭취량과 포장 전체 분량을 구분했나요?","recipe food:ingredients"]
+  }),
+  define("routine","생활 관리","자기계발","list-checks","#44869D",[
+    text("habit","관리 항목","스트레칭, 정리, 휴식"),today("day","관리일"),number("minutes","관리 시간(분)"),
+    select("state","실행 상태",["실행 완료","일부 실행","건너뜀"]),long("note","관리 메모","실행한 내용")
+  ],{
+    deep:[detail("cue","시작 신호","언제, 어디서"),detail("barrier","방해 요인","실행이 어려웠던 이유"),detail("small","최소 행동","바쁜 날에도 가능한 한 단계")],
+    expert:[["stage","습관 단계","시도","정착","유지","재시작"],
+      ["effect","체감 변화","전후 차이"],["adjust","환경 조정","다음에 바꿔 볼 한 가지"]],
+    headings:{more:"실행 결과",deep:"습관 설계",expert:"지속 전략"},
+    workflow:["루틴 점검","habit day minutes state detail-barrier expert-adjust","다음에도 반복할 수 있는 최소 행동은 무엇인가요?","routine habit:habit detail-small:detail-small"]
+  }),
+  define("skill-goal","성장 목표","자기계발","target","#547DAD",[
+    text("skill","역량","발표, 작문, 프로그래밍"),text("criterion","완료 기준","직접 보여 줄 수 있는 결과"),date("due","목표일"),
+    number("baseline","시작값"),number("target","목표값"),number("current","현재값"),text("unit","지표 단위","점, 초, 편")
+  ],{
+    deep:[note("milestones","중간 목표","단계별 확인일과 결과물"),detail("next","다음 연습","가장 작은 연습 단위"),detail("proof","증거 링크","포트폴리오 또는 측정 자료")],
+    expert:[["stage","진행 단계","탐색","훈련","적용","검증"],
+      ["test","실전 검증","새 환경에서 시험할 과제"],["pivot","전략 전환","정체 기준과 대안"]],
+    headings:{more:"진척 지표",deep:"연습 설계",expert:"실전 적용"},
+    workflow:["목표 진척률","skill criterion due current target detail-next expert-test","같은 단위와 조건으로 측정했나요?","skill-session skill:skill detail-next:drill criterion:detail-standard"]
+  }),
+  define("skill-session","집중 연습","자기계발","brain","#626BAA",[
+    text("skill","역량","연결할 성장 목표와 같은 이름"),text("drill","연습 과제","오늘의 한 과제"),number("minutes","집중 시간(분)"),
+    today("day","연습일"),number("tries","시도 수"),number("hits","성공 수")
+  ],{
+    deep:[detail("standard","성공 기준","판정 조건"),note("feedback","교정 피드백","실패 원인과 교정한 부분"),date("detail-retry","재시도 날짜")],
+    expert:[["phase","연습 방식","인출","모방","응용","실전"],
+      ["prompt","복습 질문","힌트 없이 재현할 문제"],["answer","모범 풀이","핵심 단계와 판정 기준"]],
+    headings:{more:"실행 지표",deep:"교정과 반복",expert:"인출 훈련"},
+    workflow:["연습 성공률","skill day drill tries hits detail-feedback expert-prompt","틀린 부분을 다시 설명할 수 있나요?","skill-session skill:skill detail-feedback:detail-feedback"]
+  })
+);
+
+extended.push(define("body-composition","체성분 측정","건강","scale","#167F83",[
+  today("day","측정일"),number("weight","체중(kg)"),number("fatpct","체지방률(%)"),
+  number("muscle","골격근량(kg)"),number("waist","허리둘레(cm)"),text("device","측정 기기","기기 이름 또는 측정 장소")
+],{
+  deep:[count("fat","체지방량(kg)"),count("water","체수분량(L)"),detail("conditions","측정 조건","시각, 식사 전후, 복장")],
+  expert:[["basis","측정 방식","가정용 체중계","체성분 분석기","줄자","기타"],
+    ["change","조건 차이","기기나 측정 조건이 달라졌나요?"],["next","다음 측정","같은 조건에서 비교할 항목"]],
+  headings:{more:"신체 지표",deep:"측정 환경",expert:"비교 기준"},
+  workflow:["측정 기록 비교","day weight fatpct muscle waist device detail-conditions expert-change","같은 기기와 조건에서 측정했나요?","body-composition device:device detail-conditions:detail-conditions"]
+}));
 const forms = [...original, ...extended];
 const byId = part => Object.fromEntries(forms.map(form => [form.template.id, form[part]]));
 

@@ -4,6 +4,7 @@ import { getPlannerBlockShell } from "./dom.mjs";
 import { changeOccurrence } from "./repeats.mjs";
 import { shiftBounds, formatMinutes, formatTimeRange } from "./time.mjs";
 import { formatLocalDate, shiftDate } from "./tasks.mjs";
+import { taskSurface } from "./task-text.mjs";
 import { ReflowDialog } from "./reflow-dialog.mjs";
 
 // Optional actions and entire groups disappear when they don't apply.
@@ -95,6 +96,8 @@ export function taskMenu(plugin, anchor, block, area) {
     if (!group) {
       edit.push(["작업 속성", "pencil", () => plugin.openPlannerBlockEditModal(block)],
         ["원문 열기", "file-text", () => plugin.revealPlannerBlockSource(block)]);
+      const studio = plugin.app?.plugins?.getPlugin?.("record-studio") ?? plugin.app?.plugins?.plugins?.["record-studio"];
+      if (studio?.openTimer) edit.push(["활동 타이머", "timer", () => studio.openTimer(entry.item)]);
     }
     if (!group && entry.item.nextEnd) {
       const { item, view } = entry;
@@ -133,7 +136,7 @@ export function canComplete(entries) {
   // Preserve custom checkbox workflows and Tasks' own recurrence handling.
   const unfinished = child => !child.done || child.children.some(unfinished);
   return entries.every(({ item }) => /^\s*[-*+]\s+\[ ?\]/.test(item.raw) &&
-    !/🔁|\b(?:recurrence|repeat)::/i.test(item.raw) && !item.children.some(unfinished));
+    !/🔁|\b(?:recurrence|repeat)::/i.test(taskSurface(item.raw)) && !item.children.some(unfinished));
 }
 
 export async function complete(plugin, entries) {

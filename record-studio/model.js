@@ -44,6 +44,11 @@ function pathMatcher(query) {
 function matches(value, query) {
   return matcher(clean(query))(clean(value));
 }
+// Compile Hangul initials once per search, not once per candidate.
+function textMatcher(query) {
+  const match=matcher(clean(query));
+  return value=>match(clean(value));
+}
 function due(row, day = localDay()) {
   return Boolean(row.review && row.review <= day);
 }
@@ -130,4 +135,4 @@ function digest(rows, kind) {
     return blocks.filter(Boolean).join("\n\n");
   }).join("\n\n---\n\n");
 }
-module.exports = { capture, localDay, tags, matches, pathMatcher, due, search, digest, presetFields, collections, initialFilter, catalogOrder };
+module.exports = { VIEW:"record-studio-library", EXPLORE:"record-studio-explorer", capture, localDay, tags, matches, textMatcher, pathMatcher, due, search, digest, presetFields, collections, initialFilter, catalogOrder };

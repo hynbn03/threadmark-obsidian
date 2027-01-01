@@ -66,6 +66,9 @@ function tripDraft(p,stops,times,anchor={}) {
   const row=p.capture("여행 동선","trip-plan");
   const plan=schedule(stops,times,anchor);
   row.fields||={};
+  const steps=require("./sheet-travel").fromLegs(stops,plan);
+  const sheets=require("./sheets");
+  if(steps.length<=sheets.limit)row.fields.$steps=sheets.encode(row.type,steps);
   if(summary || anchor.clock)row.fields["detail-transit"]=timetable(stops,plan,anchor);
   if(plan.start?.date) {
     Object.assign(row.fields,{$when:plan.start.date,$time:plan.start.clock,departure:plan.start.date});

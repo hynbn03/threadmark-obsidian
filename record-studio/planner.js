@@ -3,7 +3,7 @@ const { strip, action,badge,revealList}=require("./ui");
 const {initialFilter,localDay}=require("./model");
 const {contextOf,validContext}=require("./facets");
 const {agenda,showExternal,stop}=require("./calendar");
-const {taskTitle,clock,range,dayPath,dateFor,timeLabel,tasksOn,original,linkedTasks,grouped}=require("./planner-model");
+const {taskTitle,taskMetadata,clock,range,dayPath,dateFor,timeLabel,tasksOn,original,linkedTasks,grouped,ambiguous}=require("./planner-model");
 const ID="daily-planner-custom";
 const modes=["daily-planner-custom-timeline","daily-planner-custom-week"];
 function dayOf(p,filter) {
@@ -36,24 +36,34 @@ async function reveal(p,date,week=false) {
   return week ? planner.openWeek(date) : planner.openTimeline(date);
 }
 
-function createFromTask(p,task,date) {
+function checkTask(p,task,file) {
+  const planner=requirePlanner(p);
+  const item=original(planner,task);
+  if(!item || !file || p.app.vault.getAbstractFileByPath(item.path)!==file ||
+     planner.index.failed?.has(item.path) || planner.index.pending?.has(item.path))
+    throw Error("작업이 변경되었습니다. 플래너에서 다시 선택하세요.");
+  if(ambiguous(planner,item))
+    throw Error("같은 작업이나 블록 ID가 여러 개입니다. 원문에서 고유한 블록 ID를 지정하세요.");
+  return item;
+}
+function createFromTask(p,task,date,file) {
   let row=p.capture("");
   row.fields.$when=date;
   if (task) {
-    const planner=requirePlanner(p);
-    const item=original(planner,task);
-    const file=item && p.app.vault.getAbstractFileByPath(item.path);
-    if(!file) throw Error("작업이 변경되었습니다. 플래너에서 다시 선택하세요.");
+    const item=checkTask(p,task,file);
     row.fields.$task=item.id;
     row.fields.$when=item.date;
     if(item.start!==null) row.fields.$time=clock(item.start);
     row.title=taskTitle(item);
-    row.tags=[...new Set(item.raw.match(/(?:^|\s)#(?:area|topic)\/[^\s#]+/gu)?.map(t=>t.trim().slice(1)) || [])];
+    row.tags=[...new Set(taskMetadata(active(p),item).match(/(?:^|\s)#(?:area|topic)\/[^\s#\uFFFC]+/gu)?.map(t=>t.trim().slice(1)) || [])];
     const block=item.raw.match(/\s(\^[\w-]+)\s*$/)?.[1];
     const {attach,linkFor}=require("./links");
     row=attach(row,file,linkFor(p.app,file,undefined,block?"#"+block:""));
   }
-  p.edit(row,false,true);
+  const edit=p.edit(row,false,true);
+  if(task) edit.checkTaskSource=next=>{
+    if(next.fields.$task===row.fields.$task && next.source===row.source) checkTask(p,task,file);
+  };
 }
 
 async function focusTask(p,item) {
@@ -104,6 +114,7 @@ class DayDesk extends Modal {
   onOpen() {
     this.modalEl.addClass("rs-dialog","rs-desk");
     this.p.desks.add(this);
+    this.offTasks=active(this.p)?.subscribeTaskStats?.(()=>this.refresh());
     this.setTitle(this.row?"플래너에 연결":"일정과 기록");
     const nav=strip(this.contentEl,"rs-date-nav");
     const move=next=>{
@@ -122,6 +133,8 @@ class DayDesk extends Modal {
     this.input.onchange=()=>move(this.input.value);
     action(nav,"chevron-right","다음 날",()=>move(shift(this.date,1)));
     const shortcuts=nav.createDiv("rs-date-actions");
+    action(shortcuts,"chart-column","하루 시간 통계",()=>{this.close();this.p.openStats({...require("./stats").initial("time"),
+      period:"custom",from:this.date,to:this.date});});
     action(shortcuts,"calendar-check","오늘",()=>move(localDay()),"오늘");
     this.run=(parent,icon,label,fn,caption="")=>action(parent,icon,label,()=>{
       this.close();
@@ -135,6 +148,7 @@ class DayDesk extends Modal {
   }
   onClose() {
     this.p.desks.delete(this);
+    this.offTasks?.();
     stop(this);
   }
   refresh() {
@@ -142,9 +156,18 @@ class DayDesk extends Modal {
     this.timer=setTimeout(()=>this.draw(),130);
   }
   draw() {
-    const {p,date,row,top,list,run}=this;
+    const {p,date,top,list,run}=this;
     const planner=active(p);
     if(!planner) {this.close();return;}
+    if(this.row && p.ready) {
+      const current=p.rows.find(r=>r.path===this.row.path);
+      if(!current || (this.row[recordFile] && this.row[recordFile]!==current[recordFile])) {
+        this.close();
+        return new Notice("기록 또는 날짜가 바뀌었습니다. 다시 열어 주세요.");
+      }
+      this.row=current;
+    }
+    const {row}=this;
     const pos=list.scrollTop;
     const focus=list.ownerDocument.activeElement;
     const key=this.contentEl.contains(focus) && focus.getAttribute("aria-label");
@@ -153,7 +176,7 @@ class DayDesk extends Modal {
     const tasks=tasksOn(planner,date);
     const selectedItem=this.task && tasks.find(t=>t.path===this.task.path && t.id===this.task.id && t.raw===this.task.raw && t.line===this.task.line);
     const others=row ? p.rows.filter(r=>r.path!==row.path) : p.rows;
-    const {linked,dated}=grouped(others,p.byId,date,selectedItem?[selectedItem]:tasks,p.app);
+    const {linked,dated}=grouped(others,p.byId,date,selectedItem?[selectedItem]:tasks,p.app,planner);
     const line=(parent,title,meta,item)=>{
       const el=strip(parent,"rs-desk-row");
       const info=item ? el.createEl("button",{cls:"rs-task-jump",attr:{type:"button"}}) : el.createDiv();
@@ -178,7 +201,11 @@ class DayDesk extends Modal {
         group("이미 연결된 작업",existing.length);
         for(const item of existing) {
           const el=line(list,item.date+" · "+timeLabel(item),item.path);
-          run(el,"calendar-clock","타임라인 열기: "+item.date,()=>focusTask(p,item));
+          run(el,"calendar-clock","타임라인 열기: "+item.date,()=>{
+            if(!linkedTasks(p.app,planner,row).includes(item))
+              throw Error("작업이 변경되었습니다. 플래너에서 다시 선택하세요.");
+            return focusTask(p,item);
+          });
         }
       }
     } else {
@@ -193,7 +220,8 @@ class DayDesk extends Modal {
     const displayTask=(host,item)=>{
       const meta=[item.summary?.area,item.path===date+".md"?null:item.path];
       const el=line(host,taskTitle(item),meta.filter(Boolean).join(" · "),item);
-      run(el,"file-pen-line","연결 기록 작성: "+taskTitle(item),()=>createFromTask(p,item,date));
+      const file=p.app.vault.getAbstractFileByPath(item.path);
+      run(el,"file-pen-line","연결 기록 작성: "+taskTitle(item),()=>createFromTask(p,item,date,file));
     };
     if(selectedItem) {
       top.createEl("h3",{text:"선택한 작업"});

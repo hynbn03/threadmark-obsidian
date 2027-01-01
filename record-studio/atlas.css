@@ -105,6 +105,11 @@
 .rs-atlas .rs-map-marker { overflow: visible; }
 .theme-dark .rs-atlas .rs-map-marker:not(.is-current) .rs-pin-label { color: #f2f6f6; background: #162529ed; }
 .rs-atlas:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 1px; }
+.rs-atlas[aria-keyshortcuts]:focus-visible::after {
+  content: ""; position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%);
+  width: 12px; height: 12px; border: 2px solid #fff; border-radius: 50%;
+  box-shadow: 0 0 0 1.5px #16313e, inset 0 0 0 1.5px #16313e; z-index: 4; pointer-events: none;
+}
 .theme-dark .rs-map-frame:not(.is-detail) .leaflet-overlay-pane canvas { filter: brightness(.52) saturate(1.7); }
 .theme-dark .rs-map-frame:not(.is-detail) .rs-atlas { background: #426476; }
 .rs-map-frame .rs-credit { border-radius: 3px; padding: 1px 4px; background: #fffe; }
@@ -129,6 +134,7 @@
 .rs-location .rs-search-line { flex-wrap: nowrap; align-items: end; }
 .rs-search-line label { flex: 1; }
 .rs-location .rs-search-line .rs-action { min-height: 34px; }
+.rs-location .rs-field input.is-previous { border-style: dashed; color: var(--rs-dim); }
 .rs-lookup-status { color: var(--rs-key); font-weight: 600; }
 .rs-lookup-status:empty,.rs-preview:empty,.rs-candidates:empty { display: none; }
 .rs-candidates { max-height: min(35vh,260px); overflow: auto; }

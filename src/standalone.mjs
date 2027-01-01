@@ -3,9 +3,9 @@ import { ItemView, Modal, Notice, setIcon } from "obsidian";
 import { TIME_RANGE_CAPTURE_PATTERN } from "./config.mjs";
 import { TaskIndex, sameTree } from "./task-index.mjs";
 import { layoutDay, placeCard } from "./layout.mjs";
-import { shiftDate, formatLocalDate, isValidPlannerDate } from "./tasks.mjs";
+import { shiftDate, formatLocalDate, isValidPlannerDate, visibleTaskText } from "./tasks.mjs";
 import { timeLabel, formatMinutes, formatTimeRange } from "./time.mjs";
-import { blockedInsertion, isMarkdownFile } from "./source.mjs";
+import { blockedInsertion, isMarkdownFile, taskFile } from "./source.mjs";
 import { PlannedTaskModal } from "./dialogs.mjs";
 import { insertTaskLines } from "./lists.mjs";
 import { TimelineTools } from "./timeline-tools.mjs";
@@ -24,7 +24,18 @@ export function registerPlanner(plugin, firstInstall) {
   plugin.history = new PlannerHistory(plugin);
   plugin.ownBlocks = new WeakMap();
   plugin.ownTimelines = new WeakMap();
+  const indexListeners = new Set();
+  plugin.subscribeTaskStats = fn => {
+    indexListeners.add(fn);
+    return () => indexListeners.delete(fn);
+  };
+  const notifyStats = () => {
+    for (const fn of indexListeners) {
+      try { fn(); } catch (e) { console.warn("Statistics refresh failed", e); }
+    }
+  };
   plugin.index = new TaskIndex(dates => {
+    if (plugin.indexReady) notifyStats();
     if (plugin.indexReady && (!dates || dates.has(formatLocalDate(new Date())))) plugin.updateTimelineStatus?.();
     for (const view of plugin.plannerViews) {
       if (!dates || [...dates].some(date => view.showsDate(date))) view.requestRender();
@@ -34,6 +45,7 @@ export function registerPlanner(plugin, firstInstall) {
   plugin.index.onInboxChange = path => {
     if (plugin.indexReady) for (const view of plugin.plannerViews) view.inbox?.invalidate(true, path);
   };
+  plugin.index.onCompletedChange = () => { if (plugin.indexReady) notifyStats(); };
   const { vault, workspace } = plugin.app;
   const index = plugin.index;
   let stopped = false;
@@ -45,6 +57,7 @@ export function registerPlanner(plugin, firstInstall) {
     // An unchanged note finishes indexing without scheduling a timeline render.
     return read.then(() => {
       if (stopped || index.pending.size) return;
+      notifyStats();
       for (const view of plugin.plannerViews) {
         const tools = view.tools;
         if (!view.pendingRender && tools?.previewTime && tools.incomplete) tools.refreshConflict();
@@ -65,6 +78,7 @@ export function registerPlanner(plugin, firstInstall) {
     }
     if (stopped) return;
     plugin.indexReady = true;
+    notifyStats();
     plugin.updateTimelineStatus?.();
     for (const view of plugin.plannerViews) {
       view.requestRender();
@@ -73,6 +87,7 @@ export function registerPlanner(plugin, firstInstall) {
   };
   plugin.register(() => {
     stopped = true;
+    indexListeners.clear();
     index.pending.clear();
   });
   for (const event of ["create", "modify"]) {
@@ -278,7 +293,7 @@ export class PlannerView extends ItemView {
     const folder = dailyFolder(p);
     const matches = !folder && vault.getMarkdownFiles().filter(file => file.basename === date);
     const path = folder ? folder + "/" + date + ".md" : matches[0]?.path || date + ".md";
-    if ((!folder && matches.length > 1) || (folder && (!vault.getAbstractFileByPath(folder)?.children ||
+    if (p.settingsStore?.unknownFolder || (!folder && matches.length > 1) || (folder && (!vault.getAbstractFileByPath(folder)?.children ||
         folder.split("/").some(segment => !segment || segment.startsWith("."))))) {
       if (!quiet) new Notice("설정에서 사용할 데일리 노트 폴더를 확인하세요.");
       return null;
@@ -677,8 +692,11 @@ export class PlannerView extends ItemView {
     // Selection can outlive card focus. Do not interrupt typing or inbox navigation.
     const restoreFocus = hadFocus && (active === this.contentEl ||
       active.closest(".padding, .dpc-selected-time-guides, .dpc-actions, .dpc-history"));
-    const selected = new Set(p.getSelectedTimelineBlocks()
-      .filter(block => this.contentEl.contains(block)).map(block => p.ownBlocks.get(block)?.item.id));
+    const selected = new Map();
+    for (const block of p.getSelectedTimelineBlocks()) {
+      const item = p.ownBlocks.get(block)?.item;
+      if (item && this.contentEl.contains(block)) selected.set(item.id, item[taskFile]);
+    }
     const next = new Map(items.map(item => [item.id, item]));
     let refreshSelection = Boolean(this.pending);
     // Remove stale cards first so inserting one row never moves all following siblings.
@@ -688,7 +706,8 @@ export class PlannerView extends ItemView {
           sameTree(entry.item, item, false)) continue;
       // A time-only edit in the same slot need not detach the focused shell.
       const old = entry.item;
-      if (stableOrder && item.start !== null && old.line === item.line && Boolean(old.nextEnd) === Boolean(item.nextEnd) &&
+      if (stableOrder && item.start !== null && old[taskFile] === item[taskFile] &&
+          old.line === item.line && Boolean(old.nextEnd) === Boolean(item.nextEnd) &&
           (old.start !== item.start || old.end !== item.end) &&
           old.raw.replace(TIME_RANGE_CAPTURE_PATTERN, "") === item.raw.replace(TIME_RANGE_CAPTURE_PATTERN, "") &&
           old.children.length === item.children.length &&
@@ -716,8 +735,9 @@ export class PlannerView extends ItemView {
         // Editing must resolve against the latest source even when only line numbers moved.
         entry.item = item;
         if (prev.raw !== item.raw) {
-          entry.block.title = item.raw + "\n" + item.path;
-          entry.block.firstElementChild.firstElementChild.textContent = item.raw;
+          const text = visibleTaskText(item.raw);
+          entry.block.title = text + "\n" + item.path;
+          entry.block.firstElementChild.firstElementChild.textContent = text;
           this.tools.updateLabel(entry);
           dirty.push(entry.block);
         }
@@ -763,7 +783,7 @@ export class PlannerView extends ItemView {
     if (selected.size) p.clearPlannerSelection();
     const restore = items.filter(item => this.pending
       ? !item.sourceDate && this.pending.path === item.path && this.pending.raw === item.raw
-      : restoreFocus && selected.has(item.id)).map(item => this.cards.get(item.id).block);
+      : restoreFocus && selected.has(item.id) && selected.get(item.id) === item[taskFile]).map(item => this.cards.get(item.id).block);
     if (this.pending && restore.length === 1) restore[0].scrollIntoView?.({ block: "nearest" });
     this.pending = null;
     if (restore.length > 1) p.setTimelineMultiSelection(restore);
@@ -794,8 +814,9 @@ export class PlannerView extends ItemView {
     this.plugin.ownBlocks.set(block, entry);
     block.dataset.path = item.path;
     block.dataset.line = String(item.line);
-    block.title = item.raw + "\n" + item.path;
-    block.createDiv({ cls: "first-line-wrapper" }).createSpan({ text: item.raw });
+    const text = visibleTaskText(item.raw);
+    block.title = text + "\n" + item.path;
+    block.createDiv({ cls: "first-line-wrapper" }).createSpan({ text });
     if (item.children.length) {
       const nested = block.createEl("ul", { cls: "lines-after-first-wrapper" });
       const add = (child, parent) => {

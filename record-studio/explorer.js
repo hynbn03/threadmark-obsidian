@@ -2,7 +2,7 @@ const { ItemView, Notice, setIcon } = require("obsidian");
 const { strip, action, cached } = require("./ui");
 const { files, folder, neighbors, pageOf } = require("./explorer-model");
 
-const EXPLORE = "record-studio-explorer";
+const {EXPLORE}=require("./model");
 const modes = [
   ["folder","folder-open","폴더","폴더가 비어 있습니다."],
   ["recent","history","최근 수정","최근 수정한 파일이 없습니다."],

@@ -3,6 +3,8 @@ const {providers,transport,coordinates,searchUrl,directionsUrl}=require("./map-p
 const {action,strip,choice}=require("./ui");
 const {distance,meters,legKey}=require("./journey");
 const {schedule,overview}=require("./transit");
+const {clockField,readClock,clockError}=require("./clock");
+const {isTime}=require("./facets");
 
 function openExternal(url) {
   if(!url)return new Notice("검색어 또는 좌표를 확인하세요.");
@@ -142,16 +144,21 @@ class Directions extends Modal {
     if(appointment?.time)action(controls,"calendar-clock","마지막 장소의 약속 시각 사용",()=>{
       basis.value="end";
       day.value=appointment.when;
-      clock.value=appointment.time;
+      clock.setClock(appointment.time);
+      clock.removeAttribute("aria-invalid");
       changeClock();
     },"약속 시각");
     const day=controls.createEl("input",{attr:{type:"date","aria-label":"기준 날짜"}});
-    const clock=controls.createEl("input",{attr:{type:"time","aria-label":"기준 시각"}});
+    const clock=clockField(controls,"기준 시각",anchor.clock,this,{label:false});
     day.value=anchor.day||"";
-    clock.value=anchor.clock||"";
     const summary=panel.createDiv({cls:"rs-trip-summary",attr:{role:"status"}});
     const changeClock=()=>{
-      Object.assign(anchor,{arrive:basis.value==="end",clock:clock.value,day:day.value});
+      const value=readClock(clock.value);
+      if(value&&!isTime(value)){
+        summary.setText(clockError);
+        return;
+      }
+      Object.assign(anchor,{arrive:basis.value==="end",clock:value,day:day.value});
       this.changed=true;
       describe();
     };

@@ -3,7 +3,7 @@
   "name": "Threadmark Timeline",
   "version": "0.34.1",
   "minAppVersion": "1.5.0",
-  "description": "Schedule Markdown tasks in day and week views. · 마크다운 작업을 일간·주간 타임라인으로 관리합니다.",
+  "description": "Threadmark 1.8.2 · Schedule Markdown tasks in day and week views. · 마크다운 작업을 일간·주간 타임라인으로 관리합니다.",
   "author": "Codex",
   "isDesktopOnly": false
 }

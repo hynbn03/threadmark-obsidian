@@ -1,5 +1,6 @@
 const {contextOf}=require("./facets");
 const {localDay}=require("./model");
+const {inspect,sourceAnchor}=require("./links");
 
 const pad=n=>String(n).padStart(2,"0");
 const clock=m=>pad(Math.floor(m/60))+":"+pad(m%60);
@@ -18,6 +19,9 @@ function taskTitle(item) {
   return (item.summary?.title || item.title || "").replace(/(?:^|\s)\^[\w-]+$/, "")
     .replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g,(_,path,alias)=>alias||path.split("/").pop())
     .replace(/\[([^\]]+)\]\([^)]+\)/g,"$1").trim() || "제목 없음";
+}
+function taskMetadata(planner,item) {
+  return planner?.index?.metadataText?.(item.raw) ?? item.raw;
 }
 function timeLabel(item) {
   if(item.start===null) return "종일";
@@ -46,8 +50,51 @@ function targets(app,item) {
   }
   return paths;
 }
+
+// The planner's view ID contains a date and an occurrence number. Only an
+// explicit, unique block anchor can outlive a reschedule in the same file.
+function reference(path,id,legacyAnchor) {
+  if(typeof id!=="string" || !id) return null;
+  if(id.startsWith("[") && id.endsWith("]:0") && (legacyAnchor || id.includes("^"))) {
+    try {
+      const parts=JSON.parse(id.slice(0,-2));
+      if(Array.isArray(parts) && parts.length===3 && parts[0]===path &&
+         /^\d{4}-\d\d-\d\d$/.test(parts[1])) {
+        const block=Array.isArray(parts[2]) ? legacyAnchor : parts[2];
+        if(typeof block==="string" && /^\^[\w-]+$/.test(block)) return JSON.stringify([path,block]);
+      }
+    } catch { return null; }
+  }
+  return JSON.stringify([path,id]);
+}
+function binding(app,row) {
+  if(!row.source || !row.fields.$task || row.sourceIssue) return null;
+  if((row.fields.$origin || "sourceIssue" in row) && inspect(app.vault,row)) return null;
+  const id=row.fields.$task;
+  // Older indexes missed anchors before trailing Markdown hard breaks.
+  return reference(row.source,id,typeof id==="string" && id.endsWith("]]:0") && sourceAnchor(row));
+}
+function ambiguous(planner,item) {
+  const id=item.sourceId||item.id;
+  const note=planner?.index?.byPath?.get(item.path);
+  if(/:\d+$/.test(id) && (!id.endsWith(":0") || note?.tasks.has(id.slice(0,-1)+"1"))) return true;
+  const block=item.raw.match(/\s(\^[\w-]+)\s*$/)?.[1];
+  if(!block || !note) return false;
+  if("ambiguousBlocks" in note) return !!note.ambiguousBlocks?.has(block);
+  // Older planner versions expose only live tasks.
+  for(const other of note.tasks.values())
+    if(other.id!==id && other.raw.match(/\s(\^[\w-]+)\s*$/)?.[1]===block) return true;
+  return false;
+}
+function taskReference(planner,item) {
+  const index=planner?.index;
+  if(index?.failed?.has(item.path) || index?.pending?.has(item.path) || ambiguous(planner,item)) return null;
+  const id=item.sourceId||item.id;
+  return reference(item.path,id,id?.endsWith("]]:0") && item.raw.match(/\s(\^[A-Za-z0-9-]+)\s*$/)?.[1]);
+}
 function linkedTasks(app,planner,row) {
-  const paths=new Set(row.source && !row.sourceIssue?[row.source]:[]);
+  const source=binding(app,row);
+  const paths=new Set(source?[row.source]:[]);
   for(const [from,links] of Object.entries(app.metadataCache.resolvedLinks||{})) {
     if(links[row.path]) paths.add(from);
   }
@@ -55,23 +102,24 @@ function linkedTasks(app,planner,row) {
   for(const path of paths) {
     const tasks=planner?.index?.byPath?.get(path)?.tasks;
     for(const t of tasks?.values()||[]) {
-      if((!row.sourceIssue && row.source===t.path && row.fields.$task===t.id) || targets(app,t).has(row.path)) result.push(t);
+      if((source && row.source===path && source===taskReference(planner,t)) || targets(app,t).has(row.path)) result.push(t);
     }
   }
   return result;
 }
-function grouped(rows,byId,date,tasks,app) {
+function grouped(rows,byId,date,tasks,app,planner) {
   const direct=new Set();
-  const ids=new Set();
+  const ids=new Set(),paths=new Set();
   for(const item of tasks) {
-    ids.add(JSON.stringify([item.path,item.sourceId||item.id]));
+    const key=taskReference(planner,item);
+    if(key) { ids.add(key); paths.add(item.path); }
     for(const path of targets(app,item)) direct.add(path);
   }
   const linked=[],dated=[];
   for(const r of rows) {
-    if(direct.has(r.path)||(!r.sourceIssue && r.source && r.fields.$task && ids.has(JSON.stringify([r.source,r.fields.$task])))) linked.push(r);
+    if(direct.has(r.path)||(paths.has(r.source) && ids.has(binding(app,r)))) linked.push(r);
     else if(contextOf(r,byId.get(r.type)).when===date || r.review===date) dated.push(r);
   }
   return {linked,dated};
 }
-module.exports={taskTitle,clock,range,dayPath,dateFor,timeLabel,tasksOn,original,targets,linkedTasks,grouped};
+module.exports={taskTitle,taskMetadata,clock,range,dayPath,dateFor,timeLabel,tasksOn,original,targets,linkedTasks,grouped,ambiguous};

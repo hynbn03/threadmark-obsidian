@@ -1,5 +1,6 @@
 import { Notice } from "obsidian";
 import { UNCATEGORIZED_AREA } from "./config.mjs";
+import { missingDailyDate } from "./source.mjs";
 import { PlannedTaskModal } from "./dialogs.mjs";
 import { defaultArea, initialArea, timelineArea } from "./area-defaults.mjs";
 import { normalizeAreaKey, applyAreaStyle } from "./areas.mjs";
@@ -59,7 +60,7 @@ export const draftActions = {
     const date = this.getActiveDailyDate();
     if (!date) {
       this.clearTimelineDraftPreview(draft);
-      new Notice("Daily note 파일명에서 YYYY-MM-DD 날짜를 찾지 못했습니다.");
+      new Notice(missingDailyDate);
       return;
     }
 

@@ -27,9 +27,11 @@ export function calendarSettings(plugin, root) {
           source.color = color;
           return plugin.saveSettings();
         }))
-        .addToggle(toggle => toggle.setValue(source.enabled).onChange(enabled => {
+        .addToggle(toggle => toggle.setValue(source.enabled).onChange(async enabled => {
+          toggle.setDisabled(true);
           source.enabled = enabled;
-          return calendars.update(source);
+          if (!await calendars.update(source)) toggle.setValue(source.enabled);
+          toggle.setDisabled(false);
         }))
         .addExtraButton(button => button.setIcon("refresh-cw").setTooltip("새로고침")
           .onClick(() => calendars.refresh(source)))
@@ -91,8 +93,9 @@ export function calendarSettings(plugin, root) {
     submit.disabled = true;
     try {
       const colors = ["#419B91", "#568BD7", "#CA8047", "#AC75B9"];
-      await calendars.add(type.value, name.value.trim(), (type.value === "google" ? address : path).value.trim(),
+      const saved = await calendars.add(type.value, name.value.trim(), (type.value === "google" ? address : path).value.trim(),
         colors[calendars.sources.length % colors.length]);
+      if (!saved) return;
       name.value = address.value = path.value = "";
       draw();
     } catch {

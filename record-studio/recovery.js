@@ -8,6 +8,7 @@ const equal=(a,b)=>a===b || (Array.isArray(a) && Array.isArray(b) && a.length===
 const object=x=>x && typeof x==="object" && !Array.isArray(x);
 const map=x=>object(x) && Object.values(x).every(v=>typeof v==="string");
 const slug=x=>typeof x==="string" && /^[a-z0-9]+(-[a-z0-9]+)*$/.test(x);
+const storedCopy=value=>JSON.parse(JSON.stringify(value));
 
 const draftKeys=[...METADATA,"body","fields","path","raw","initialType","defaults","drafts"];
 function snapshot(row) {
@@ -37,22 +38,35 @@ function checkDraft({id,at,data:row}) {
     if(!Array.isArray(entry) || typeof entry[0]!=="string" || typeof entry[1]!=="string") throw Error("link");
 }
 
-function restore({id,at,data},vault) {
-  const {depths,refs,ctime,...row}=data;
-  // Only file identities need rebinding after the stored draft was validated.
-  const resolve=(path,created)=>{
-    const file=current(vault,path);
-    return file && file.stat?.ctime===created ? file : undefined;
+function restore({id,at,data},{vault,workspace}) {
+  const {depths,refs,ctime,...row}=storedCopy(data);
+  const bind=(target,key,path,created)=>{
+    if(!Number.isFinite(created))return;
+    const resolve=()=>{
+      const file=current(vault,path);
+      if(file?.stat?.ctime===created)target[key]=file;
+      return !!file;
+    };
+    // Plugin loading can precede vault indexing. Retry a missing file once,
+    // never a mismatched file or an arbitrary new file after startup.
+    if(!resolve() && !workspace?.layoutReady)workspace?.onLayoutReady?.(resolve);
   };
-  if(row.path) row[recordFile]=resolve(row.path,ctime)??null;
+  if(row.path) {
+    row[recordFile]=null;
+    bind(row,recordFile,row.path,ctime);
+  }
   row.depths=new Map(depths);
-  row.refs=new Map(refs.map(([link,path,created])=>[link,{path,file:resolve(path,created)}]));
-  return {...row,draftId:id,draftAt:at};
+  row.refs=new Map(refs.map(([link,path,created])=>{
+    const ref={path};
+    bind(ref,"file",path,created);
+    return [link,ref];
+  }));
+  return Object.assign(row,{draftId:id,draftAt:at});
 }
 
 function copyOf(row) {
   const {path,raw,updated,created,[recordFile]:file,fields,...copy}=row;
-  const {$task,$eventRef,$eventDay,...rest}=fields;
+  const {$task,$eventRef,$eventDay,$activity,...rest}=fields;
   return {...copy,fields:rest};
 }
 
@@ -73,6 +87,10 @@ function reconcile(mine,disk) {
     ["일정·장소",[],["$when","$time","$where","$geo","$eventRef","$eventDay","map","address","area","venue","destination"]],
     ["제목",["title"],[]],["태그",["tags"],[]],["즐겨찾기",["starred"],[]],["복습일",["review"],[]]
   ];
+  // Moving the schedule anchor also moves its dependent itinerary. Do not
+  // silently combine a departure edit on one device with new stops on another.
+  if(["trip-plan","destination"].includes(mine.type)&&[base,mine,disk].some(r=>r.fields.$steps))
+    grouped[1][2].push("departure","$steps");
   const reserved=new Set(grouped.flatMap(g=>g[2]));
   for(const field of new Set([...Object.keys(base.fields),...Object.keys(disk.fields)]))
     if(!reserved.has(field)) grouped.push([field,[],[field]]);
@@ -98,6 +116,9 @@ class Recovery {
     this.app=app;
     this.warn=warn;
     this.warned=new Set();
+    this.lastRead=new Map();
+    this.unconfirmed=new Map();
+    this.invalidDrafts=new Set();
     this.items=[];
     this.history=[];
     this.enabled=true;
@@ -118,6 +139,7 @@ class Recovery {
   load(key,apply) {
     try {
       const data=this.app.loadLocalStorage(key);
+      this.lastRead.set(key,JSON.stringify(data??null));
       if(data==null) return;
       if(!Array.isArray(data.items)) throw Error("format");
       apply(data.items,data.enabled);
@@ -129,7 +151,21 @@ class Recovery {
   save(key,data) {
     if(this.warned.has(key)) return false;
     try {
+      const read=()=>JSON.stringify(this.app.loadLocalStorage(key)??null);
+      const current=read();
+      // A checkpoint from an older window must not replace a newer snapshot.
+      if(current!==this.lastRead.get(key) && current!==this.unconfirmed.get(key)) {
+        this.warned.add(key);
+        this.warn("다른 창에서 복구 자료가 변경되어 덮어쓰기를 중단했습니다. 현재 편집본을 먼저 별도 저장하세요.");
+        return false;
+      }
+      const expected=JSON.stringify(data);
       this.app.saveLocalStorage(key,data);
+      this.unconfirmed.set(key,expected);
+      if(read()!==expected) throw Error("checkpoint");
+      this.lastRead.set(key,expected);
+      this.unconfirmed.delete(key);
+      this.lastError=false;
       return true;
     } catch {
       if(!this.lastError) this.warn("기기 저장 공간을 확인하세요. 최신 변경은 앱 종료 후 복구되지 않을 수 있습니다.");
@@ -138,14 +174,26 @@ class Recovery {
     }
   }
   drafts() {
-    return this.items.map(item=>restore(item,this.app.vault));
+    return this.items.map(item=>restore(item,this.app));
   }
   put(key,row) { return this.changeDraft(key,snapshot(row)); }
   drop(key) { return this.changeDraft(key); }
   changeDraft(id,data) {
     const items=this.items.filter(x=>x.id!==id);
-    if(data) items.push({id,at:Date.now(),data});
+    if(data) {
+      try {
+        // Validate the representation we will actually restore, not live form objects.
+        const entry={id,at:Date.now(),data:storedCopy(data)};
+        checkDraft(entry);
+        items.push(entry);
+      } catch {
+        if(!this.invalidDrafts.has(id))this.warn("초안 형식을 확인할 수 없어 이전 저장본을 유지했습니다. 현재 편집본을 별도 저장하세요.");
+        this.invalidDrafts.add(id);
+        return false;
+      }
+    }
     else if(items.length===this.items.length) return true;
+    this.invalidDrafts.delete(id);
     if(!this.save(DRAFTS,{items})) return false;
     this.items=items;
     return true;

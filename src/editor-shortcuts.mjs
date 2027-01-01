@@ -50,7 +50,7 @@ export function registerShortcuts(plugin) {
       const line = editor.getLine(cursor.line);
       const { offset, insert, body } = taskPrefix(line);
       if (editor.somethingSelected() || !isMarkdown(editor, { line: cursor.line, ch: line.length }) ||
-          /^(?:#{1,6}\s|>|(?:\d+[.)])\s|---$|\||%%|!\[\[)/.test(body)) {
+          /^(?:#{1,6}\s|>|(?:\d+[.)])\s|---$|\||%%|<!--|!\[\[)/.test(body)) {
         new Notice("일반 문장이나 목록 한 줄에 커서를 놓아 주세요.");
         return;
       }

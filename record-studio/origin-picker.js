@@ -1,6 +1,6 @@
 const {SuggestModal,Notice}=require("obsidian");
 const {recordIndex}=require("./atlas-model");
-const {matches}=require("./model");
+const {textMatcher}=require("./model");
 const {distance,nearby}=require("./journey");
 const {current}=require("./links");
 
@@ -12,7 +12,14 @@ function chooseOrigin(p,destination,appointment,preview) {
   if(!origins.length)return new Notice("출발지로 사용할 다른 기록에도 지도 핀을 지정하세요.");
   class Origin extends SuggestModal {
     getSuggestions(query){
-      return origins.filter(({row,where})=>matches(row.title+" "+where+" "+row.path,query.trim())).slice(0,60);
+      const keyword=query.trim();
+      if(!keyword)return origins.slice(0,60);
+      const match=textMatcher(keyword),found=[];
+      for(const item of origins){
+        if(match(item.row.title+" "+item.where+" "+item.row.path))found.push(item);
+        if(found.length===60)break;
+      }
+      return found;
     }
     renderSuggestion({row,where,meters},el) {
       el.createDiv({cls:"rs-target",text:row.title});

@@ -154,7 +154,9 @@ class RecordStore {
     this.warnings.clear();
     const files = this.vault.getAbstractFileByPath(FOLDER)?.children || [];
     const rows = await this.batch([...files],true);
-    return rows.filter(Boolean).sort((a,b)=>Date.parse(b.updated)-Date.parse(a.updated) || a.path.localeCompare(b.path));
+    const times=new Map();
+    for(const row of rows)if(row)times.set(row,Date.parse(row.updated));
+    return [...times.keys()].sort((a,b)=>times.get(b)-times.get(a)||a.path.localeCompare(b.path));
   }
 
   async batch(files,cached=false,prior) {

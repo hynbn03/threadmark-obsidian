@@ -26,12 +26,24 @@ function intersects(a, b) {
   return a.start < b.end && b.start < a.end;
 }
 
+// Each automatic lane is sorted and non-overlapping. Only its first item
+// ending after the candidate's start can block expansion.
+function occupied(lane,item) {
+  let lo=0,hi=lane.length;
+  while(lo<hi){
+    const mid=(lo+hi)>>>1;
+    if(lane[mid].end<=item.start)lo=mid+1;
+    else hi=mid;
+  }
+  return lo<lane.length&&lane[lo].start<item.end;
+}
+
 // Each disconnected overlap group has its own width. A task ending at
 // another task's start releases the column immediately.
 export function layoutDay(items, { mode, columns = 2, pins = {}, moving, targetColumn, anchor, previewId } = {}) {
   const manual = mode === "manual";
   const minimum = manual ? Math.max(1, Math.min(8, Math.trunc(columns) || 2)) : 1;
-  const rows = items.filter(item => item.start < item.end).slice().sort(compare);
+  const rows = items.filter(item => item.start < item.end).sort(compare);
   const result = [];
   const focus = previewId === undefined ? -1 : rows.findIndex(row => row.id === previewId);
   if (previewId !== undefined && focus < 0) return result;
@@ -52,12 +64,22 @@ export function layoutDay(items, { mode, columns = 2, pins = {}, moving, targetC
     };
     const priority = item => item.id === moving ? 0 : pin(item) >= 0 ? 1 : 2;
     const order = manual ? group.slice().sort((a, b) => priority(a) - priority(b) || compare(a, b)) : group;
+    // For dense clusters retain the earliest release for each range of
+    // lanes. Descending left first preserves the original lowest-free order.
+    const base=!manual&&group.length>=96?2**Math.ceil(Math.log2(group.length)):0;
+    const ends=base?new Float64Array(2*base).fill(-Infinity):null;
     for (const item of order) {
       const busy = n => manual
         ? lanes[n]?.some(other => intersects(item, other))
         : lanes[n]?.at(-1).end > item.start;
       let column = pin(item);
-      if (column < 0 || busy(column)) {
+      if (ends) {
+        let n=1;
+        while(n<base)n=n*2+Number(ends[n*2]>item.start);
+        column=n-base;
+        ends[n]=item.end;
+        while((n>>=1)>0)ends[n]=Math.min(ends[n*2],ends[n*2+1]);
+      } else if (column < 0 || busy(column)) {
         column = 0;
         while (busy(column)) column++;
       }
@@ -81,7 +103,7 @@ export function layoutDay(items, { mode, columns = 2, pins = {}, moving, targetC
       const column = placement.get(item);
       let span = 1;
       while (!manual && column + span < count &&
-          !lanes[column + span].some(other => intersects(item, other))) span++;
+          !occupied(lanes[column + span],item)) span++;
       result.push({ ...item, column, columns: count, span });
     }
   }

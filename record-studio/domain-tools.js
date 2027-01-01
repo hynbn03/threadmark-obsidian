@@ -1,21 +1,13 @@
 'use strict';
 
 const {isDate}=require("./facets");
-const fmt=n=>n.toLocaleString("ko-KR",{maximumFractionDigits:6});
+const {group,digits}=require("./metrics");
+const fmt=digits(6);
 const clean=s=>s.normalize().replace(/\s+/g," ").trim();
 const lines=s=>s.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
 const listItem=s=>s.replace(/^(?:[-*+]|\d+[.)])\s+/,"");
 const number=s=>/^\d+(?:\.\d{1,6})?$/.test(s) && +s<=1e9 ? +s : null;
 const days=(a,b)=>(Date.parse(a)-Date.parse(b))/86400000;
-function group(items,key) {
-  const groups=new Map();
-  for(const item of items){
-    const k=key(item);
-    if(!groups.has(k)) groups.set(k,[]);
-    groups.get(k).push(item);
-  }
-  return groups;
-}
 function dateNote(label,value,today) {
   if(!isDate(value)) return `${label} ${value?"형식 검토":"미기록"}`;
   if(!isDate(today)) return `${label} ${value} (기준일 검토)`;
@@ -42,7 +34,7 @@ function operations(of,today,add) {
       tasks.push(...current);
       if(type==="project-meeting") review(add,title,[get("actions")&&!get("detail-owners")&&"후속 작업 책임표 미기록",get("detail-blocked")&&"미결 쟁점"]);
       else review(add,title,[!get("detail-access")&&"접근 권한 미기록",!get("detail-signoff")&&"인수 확인 미기록",
-        get("expert-status")==="인수 완료" && current.some(t=>t.state==="open") && "인수 완료와 미완료 체크 항목의 충돌"]);
+        /^(인수 완료|handover complete)$/i.test(get("expert-status")) && current.some(t=>t.state==="open") && "인수 완료와 미완료 체크 항목의 충돌"]);
     }
   }
   for(const [task,entries] of group(tasks,t=>t.task)){
@@ -63,7 +55,7 @@ function operations(of,today,add) {
     review(add,title,[!get("deliverable")&&"납품·완료 기준 미기록",!get("detail-acceptance")&&"승인 절차 미기록"]);
   }
   for(const {title,get} of of("incident")){
-    const status=get("status"), valid=["확인 중","복구 중","경과 관찰","종료"].includes(status);
+    const status=get("status"), valid=/^(확인 중|복구 중|경과 관찰|종료|investigating|restoring(?: service)?|monitoring|closed)$/i.test(status);
     add(`${title}: ${valid?`대응 상태 ${status}`:"대응 상태 검토"}${get("verification")?"":" · 복구 확인 미기록"}.`);
   }
   for(const {title,get} of of("design-critique")) review(add,title,[
@@ -73,8 +65,9 @@ function operations(of,today,add) {
 function supplies(of,today,add) {
   const stock=of("home-inventory");
   for(const {title,get} of stock){
-    const item=get("item"), unit=get("expert-basis"), q=number(get("quantity")), m=number(get("detail-minimum"));
-    const countUnit=["낱개","묶음","세트"].includes(unit);
+    const item=get("item"), basis=get("expert-basis"), q=number(get("quantity")), m=number(get("detail-minimum"));
+    const unit=/^(낱개|each)$/i.test(basis)?"낱개":/^(묶음|pack)$/i.test(basis)?"묶음":/^(세트|set)$/i.test(basis)?"세트":"";
+    const countUnit=!!unit;
     if(item && countUnit && Number.isInteger(q) && Number.isInteger(m)){
       add(`${title}: ${clean(item)}의 기록상 보유 ${fmt(q)}${unit} / 최소 ${fmt(m)}${unit}로 ${q<m?`${fmt(m-q)}${unit} 부족`:"최소량 충족"}.`);
     }else review(add,title,[!item&&"품목 미기록",(!countUnit||!Number.isInteger(q)||!Number.isInteger(m))&&"보유량·최소량 또는 구체적 단위"]);
@@ -85,7 +78,7 @@ function supplies(of,today,add) {
   for(const {title,get} of of("loan")){
     const start=get("start"), due=get("due"), returned=get("returned"), direction=get("direction");
     const item=get("item")||"품목 미기록";
-    const side=["빌린 물건","빌려준 물건"].includes(direction)?direction:"대여 구분 검토";
+    const side=/^(빌린 물건|borrowed)$/i.test(direction)?"빌린 물건":/^(빌려준 물건|lent)$/i.test(direction)?"빌려준 물건":"대여 구분 검토";
     const invalid=[start,due,returned].some(d=>d&&!isDate(d));
     if(invalid || (start && [due,returned].some(d=>d&&d<start)) || (returned&&isDate(today)&&returned>today)){
       add(`${title}: ${item} · ${side}, 대여일·반납일 형식 또는 순서를 검토하세요.`);
@@ -151,7 +144,9 @@ function practice(of,today,add) {
 }
 
 // Only a single explicit amount and unit, with an ingredient on either side.
-const amount=String.raw`(\d+(?:\.\d{1,6})?)\s*(kg|mg|g|ml|l|개|장|컵|큰술|작은술|티스푼|쪽|꼬집|그램|리터)`;
+// Ingredient syntax belongs to the note, not the current interface language.
+const amount=/(\d+(?:\.\d{1,6})?)\s*(kg|mg|g|ml|l|개|장|컵|큰술|작은술|티스푼|쪽|꼬집|그램|리터|pieces?|sheets?|cups?|tbsp|tsp|teaspoons?|cloves?|pinch(?:es)?|grams?|liters?)/.source;
+const unitKey=unit=>unit.toLowerCase().replace(/^(piece|sheet|cup|teaspoon|clove|gram|liter)s$/,"$1").replace(/^pinches$/,"pinch");
 const ingredient=String.raw`([\p{L}\p{M}]+(?:[ -][\p{L}\p{M}]+)*)`;
 const nameFirst=new RegExp(`^${ingredient}(?:\\s+|\\s*:\\s*)${amount}$`,"iu");
 const amountFirst=new RegExp(`^${amount}\\s+${ingredient}$`,"iu");
@@ -180,7 +175,7 @@ function tasting(of,today,add) {
     const text=clean(listItem(line)), a=text.match(nameFirst), b=text.match(amountFirst);
     const [name,n,unit]=a?a.slice(1):b?[b[3],b[1],b[2]]:[];
     if(!name || !(number(n)>0) || /(?:^|\s)(?:약|대략|정도|반|또는|혹은|이상|이하|내외|about|or)(?:\s|$)/i.test(clean(name))){unclear++;continue;}
-    ingredients.push({name:clean(name),unit:unit.toLowerCase(),n:number(n)});
+    ingredients.push({name:clean(name),unit:unitKey(unit),n:number(n)});
   }
   for(const [name,entries] of group(ingredients,r=>r.name)){
     const units=group(entries,r=>r.unit);
@@ -193,7 +188,7 @@ function tasting(of,today,add) {
   total(of("restaurant"),"price","맛집 기록의 인당 가격 합계","원",add);
   total(of("activity"),"cost","놀거리 기록의 인당 비용 합계","원",add);
   total(of("activity"),"detail-duration","놀거리 예상 체류 시간 합계","분",add);
-  for(const {title,get} of of("activity")) if(get("status")!=="다녀옴"&&get("status")!=="보류")
+  for(const {title,get} of of("activity")) if(!/^(다녀옴|보류|been there|attended|on hold)$/i.test(get("status")))
     add(`${title}: ${dateNote("활동 예정일",get("planned"),today)} · ${get("status")||"진행 상태 미기록"}.`);
 }
 

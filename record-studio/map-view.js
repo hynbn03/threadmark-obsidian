@@ -47,12 +47,12 @@ function graticule(L,map,frame){
 
 // Lay out the visible labels against pins, controls and one another. Leaflet
 // translates marker icons, so offsets here are relative to each icon's border.
-function labelPins(map,pins,current,detail){
+function labelPins(map,pins,current,currentPin,detail){
   const {x:w,y:h}=map.getSize();
   const taken=[[w-114,0,w,48],[0,h-(w<266?38:24),w,h]];
   const candidates=[];
   for(const {pin,first,shared,label} of pins){
-    const active=pin===current?.pin;
+    const active=pin===currentPin;
     label.hidden=true;
     const {x,y}=map.latLngToContainerPoint(pin.getLatLng());
     const [a,b]=pin.options.icon.options.iconSize.map(n=>n/2);
@@ -94,8 +94,10 @@ function drawMap(parent,entries,select,pick,session={}) {
   const markers=L.layerGroup().addTo(map);
   const controls=strip(frame,"rs-map-controls");
   let bounds,count=0,regroup,current,manual=false;
-  const labels=[];
-  const arrange=()=>labelPins(map,labels,current,detail());
+  // Only the live layer owns markers. Filtered-out entries must not retain
+  // old Leaflet listeners or detached DOM through a previous marker.
+  const labels=[],pins=new Map();
+  const arrange=()=>labelPins(map,labels,current,pins.get(current),detail());
   map.on("moveend",arrange);
   const fit=()=>{
     manual=false;
@@ -110,22 +112,28 @@ function drawMap(parent,entries,select,pick,session={}) {
     fit();
   });
   map.on("dragstart boxzoomstart",()=>manual=true);
+  const choose=pos=>{
+    const {lat,lng}=pos.wrap();
+    pick([lat,lng]);
+  };
   canvas.addEventListener("keydown",e=>{
-    if(e.target===canvas && /^(Arrow|[+=_-])/.test(e.key))manual=true;
+    if(e.target!==canvas)return;
+    if(/^(Arrow|[+=_-])/.test(e.key))manual=true;
+    if(e.key!=="Enter" || !pick || session.mode==="route" || e.isComposing || e.keyCode===229 ||
+        e.altKey || e.ctrlKey || e.metaKey || e.shiftKey)return;
+    e.preventDefault();e.stopPropagation();
+    if(!e.repeat)choose(map.getCenter());
   });
   map.on("zoomend",()=>{
     plus.disabled=map.getZoom()===map.getMaxZoom();
     minus.disabled=map.getZoom()===map.getMinZoom();
     regroup?.();
   });
-  if(pick)map.on("click",e=>{
-    const {lat,lng}=e.latlng.wrap();
-    pick([lat,lng]);
-  });
+  if(pick)map.on("click",e=>choose(e.latlng));
   function mark(item){
     current=item;
     markers.eachLayer(pin=>{
-      const active=item?.pin===pin,el=pin.getElement();
+      const active=pins.get(item)===pin,el=pin.getElement();
       el.classList.toggle("is-current",active);
       el.ariaPressed=String(active);
       pin.setZIndexOffset(active?500:0);
@@ -133,6 +141,13 @@ function drawMap(parent,entries,select,pick,session={}) {
     arrange();
   }
   function update(items,{route=false,connect=route,origin=null,keepView=false,selected=null}={}) {
+    if(pick && session.mode!=="route"){
+      canvas.setAttribute("aria-keyshortcuts","Enter");
+      canvas.setAttribute("aria-description","방향키로 이동하고 Enter로 지도 중심을 선택합니다.");
+    }else{
+      canvas.removeAttribute("aria-keyshortcuts");
+      canvas.removeAttribute("aria-description");
+    }
     regroup=null;
     labels.length=0;
     layer.clearLayers();
@@ -164,6 +179,7 @@ function drawMap(parent,entries,select,pick,session={}) {
     const width=24+String(items.length).length*8;
     function paint(){
       labels.length=0;
+      pins.clear();
       markers.clearLayers();
       const groups=pinGroups(points.values(),geo=>map.project(geo),width+4,34);
       for(const group of groups){
@@ -176,7 +192,7 @@ function drawMap(parent,entries,select,pick,session={}) {
         const iconSize=shared?[width,28]:[Math.max(26,10+label.length*8),26];
         const icon=L.divIcon({className:"rs-map-marker"+(shared?" rs-bundle":""),html:label,iconSize});
         const pin=L.marker(first.geo,{icon,title,keyboard:!!select,riseOnHover:true,interactive:!!select}).addTo(markers);
-        for(const item of group)item.pin=pin;
+        for(const item of group)pins.set(item,pin);
         if(!select)continue;
         const el=pin.getElement();
         el.ariaLabel=title;
@@ -188,7 +204,7 @@ function drawMap(parent,entries,select,pick,session={}) {
             const box=L.latLngBounds(group.map(item=>item.geo));
             const zoom=Math.max(map.getZoom()+1,map.getBoundsZoom(box,false,[80,120]));
             map.setView(box.getCenter(),Math.min(map.getMaxZoom(),zoom),{animate:false});
-            first.pin.getElement()?.focus({preventScroll:true});
+            pins.get(first)?.getElement()?.focus({preventScroll:true});
           }else select(group[(group.indexOf(current)+1)%group.length]);
         };
         pin.on("click",activate);
@@ -226,13 +242,14 @@ function drawMap(parent,entries,select,pick,session={}) {
     update,
     highlight(item) {
       manual=true;
-      const zoom=item.pin?.getElement()?.hasClass("rs-bundle")?map.getMaxZoom():detail()?Math.max(17,map.getZoom()):map.getZoom();
+      const zoom=pins.get(item)?.getElement()?.hasClass("rs-bundle")?map.getMaxZoom():detail()?Math.max(17,map.getZoom()):map.getZoom();
       map.setView(item.geo,zoom,{animate:false});
       mark(item);
     },
     destroy(){
       session.camera=manual?{center:map.getCenter(),zoom:map.getZoom()}:null;
       observer.disconnect();removeLayer();map.remove();
+      pins.clear();labels.length=0;regroup=null;
     }
   };
 }

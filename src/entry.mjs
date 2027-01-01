@@ -70,7 +70,7 @@ function registerStatus(plugin) {
 
 function welcome(plugin) {
   if (standaloneOnly) {
-    plugin.saveData(plugin.settings).catch(error => console.warn("Threadmark Timeline: welcome", error));
+    plugin.persistSettings().catch(error => console.warn("Threadmark Timeline: welcome", error));
     return;
   }
   const message = document.createDocumentFragment();
@@ -86,7 +86,7 @@ function welcome(plugin) {
   };
   plugin.register(() => notice.hide());
   // New installations have no data file until the first settings write.
-  plugin.saveData(plugin.settings).catch(error => console.warn("Daily Planner Custom: welcome", error));
+  plugin.persistSettings().catch(error => console.warn("Daily Planner Custom: welcome", error));
 }
 
 function registerAreaCommands(plugin) {

@@ -1,10 +1,10 @@
 import { BLOCK_ID_PATTERN } from "./config.mjs";
 import { ensureTodoSection } from "./lists.mjs";
-import { subtreeEnd, getIndentWidth, getPlannerSourceTaskLines, plannerHeadingLines, rootTasks } from "./source.mjs";
+import { blockedInsertion, canExtract, subtreeEnd, getIndentWidth, getPlannerSourceTaskLines, plannerHeadingLines, rootTasks } from "./source.mjs";
 import { taskClock } from "./time.mjs";
 
 function startTime(line) {
-  return taskClock(line, true).start ?? Infinity;
+  return taskClock(line).start ?? Infinity;
 }
 
 function extract({ snapshot, changes }, blocks) {
@@ -15,6 +15,7 @@ function extract({ snapshot, changes }, blocks) {
     if (start < cursor) continue; // Parent selection already includes this child.
     for (; cursor < start; cursor++) kept.push(lines[cursor]);
     const end = subtreeEnd(lines, start);
+    if (!canExtract(lines, start, end)) throw Error(blockedInsertion);
     const prefix = lines[start].match(/^[ \t]*/)[0];
     const body = [];
     const offsets = [];
@@ -80,7 +81,7 @@ function insertBlocks(lines, blocks, heading, selected) {
   appendUntil(lines.length);
   const visible = new Set(getPlannerSourceTaskLines(merged));
   if ([...selected].some(i => !visible.has(i))) {
-    throw Error("대상 노트의 코드 블록이나 문서 속성이 닫혀 있는지 확인하세요.");
+    throw Error(blockedInsertion);
   }
   return merged;
 }

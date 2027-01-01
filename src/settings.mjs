@@ -13,6 +13,12 @@ export class DailyPlannerCustomSettingTab extends PluginSettingTab {
     this.pickers = [];
   }
 
+  showWarning() {
+    if (!this.warning) return;
+    this.warning.hidden = !this.plugin.settingsWarning;
+    this.warning.setText(this.plugin.settingsWarning || "");
+  }
+
   display() {
     const { containerEl } = this;
     this.destroyPickers();
@@ -31,6 +37,8 @@ export class DailyPlannerCustomSettingTab extends PluginSettingTab {
         open();
       });
     }
+    this.warning = containerEl.createDiv({ cls: "dpc-settings-warning", attr: { role: "status" } });
+    this.showWarning();
     const nav = containerEl.createDiv({ cls: "dpc-settings-nav", attr: { role: "group", "aria-label": "설정 분류" } });
     const sections = new Map();
     const select = name => {

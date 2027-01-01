@@ -1,15 +1,21 @@
 import { TIME_RANGE_CAPTURE_PATTERN, TASK_LINE_PATTERN } from "./config.mjs";
+import { clampMinutes, formatMinutes, parseTimeToMinutes } from "./clock.mjs";
+import { taskSurface } from "./task-text.mjs";
+export { clampMinutes, formatMinutes, parseTimeToMinutes };
+
+const singleClock = /(?<!\S)(\d{1,2}:\d{2})(?=\s|$)/;
 
 export function parseTimeRangeToMinutes(text) {
-  return clockRange(String(text || "").match(TIME_RANGE_CAPTURE_PATTERN));
+  return clockRange(taskSurface(String(text || "")).match(TIME_RANGE_CAPTURE_PATTERN));
 }
 
-export function taskClock(raw, sort = false) {
-  const match = raw.match(TIME_RANGE_CAPTURE_PATTERN);
+export function taskClock(raw, surface = taskSurface(raw)) {
+  const match = surface.match(TIME_RANGE_CAPTURE_PATTERN);
   const range = clockRange(match);
   if (range) return range;
-  const single = (!match || sort) && raw.match(/(?:^|\s)(\d{1,2}:\d{2})(?=\s|$)/)?.[1];
-  const start = parseTimeToMinutes(single);
+  const single = !match && surface.match(singleClock)?.[1];
+  const minutes = parseTimeToMinutes(single);
+  const start = minutes === 1440 ? null : minutes;
   return { single, start, end: start === null ? null : Math.min(start + 30, 1440) };
 }
 
@@ -20,31 +26,9 @@ function clockRange(match) {
 
   const start = parseTimeToMinutes(match[1]);
   const end = parseTimeToMinutes(match[2]);
-  if (start === null || start === 1440 || end === null) return null;
+  if (start === null || start === 1440 || end === null || start === end) return null;
   if (end > 0 && end < start) return { start, end: 1440, nextEnd: end };
   return { start, end: end <= start ? 1440 : end };
-}
-
-export function parseTimeToMinutes(value) {
-  const match = String(value || "").match(/^(\d{1,2})[:.](\d{2})$/);
-  if (!match) {
-    return null;
-  }
-
-  const hours = Number(match[1]);
-  const minutes = Number(match[2]);
-  if (hours > 24 || minutes > 59 || (hours === 24 && minutes !== 0)) {
-    return null;
-  }
-
-  return clampMinutes(hours * 60 + minutes);
-}
-
-export function formatMinutes(minutes) {
-  const clamped = clampMinutes(minutes);
-  const hours = Math.floor(clamped / 60);
-  const mins = clamped % 60;
-  return `${String(hours).padStart(2, "0")}:${String(mins).padStart(2, "0")}`;
 }
 
 export function formatTimeRange(startMinutes, endMinutes) {
@@ -59,20 +43,17 @@ export const timeLabel = ({ start, end, nextEnd, sourceDate }) => start === null
   nextEnd ? formatMinutes(start) + " → 다음 날 " + formatMinutes(nextEnd) : formatTimeRange(start, end);
 
 export function replaceOrPrependTimeRange(line, timeRange) {
-  if (TIME_RANGE_CAPTURE_PATTERN.test(line)) return line.replace(TIME_RANGE_CAPTURE_PATTERN, timeRange);
-  const single = /(^|\s)\d{1,2}:\d{2}(?=\s|$)/;
-  if (single.test(line)) return line.replace(single, (_, space) => space + timeRange);
-  return prependTaskField(line, timeRange);
+  const surface = taskSurface(line);
+  const match = surface.match(TIME_RANGE_CAPTURE_PATTERN) || surface.match(singleClock);
+  return match ? line.slice(0, match.index) + timeRange + line.slice(match.index + match[0].length)
+    : timeRange ? prependTaskField(line, timeRange) : line;
 }
 
 export function prependTaskField(line, field) {
   const prefix = line.match(TASK_LINE_PATTERN)?.[0];
   if (!prefix) return field + " " + line;
-  return (prefix.trimEnd() + " " + field + " " + line.slice(prefix.length).trimStart()).trimEnd();
-}
-
-export function clampMinutes(minutes) {
-  return Math.max(0, Math.min(24 * 60, Math.round(minutes)));
+  const body = line.slice(prefix.length).trimStart();
+  return prefix.trimEnd() + " " + field + (body ? " " + body : "");
 }
 
 export function snapMinutesValue(minutes, snap) {

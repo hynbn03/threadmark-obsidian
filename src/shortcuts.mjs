@@ -1,6 +1,7 @@
 import { normalizeAreaKey, uniqueAreas } from "./areas.mjs";
 import { TASK_LINE_PATTERN, UNCATEGORIZED_AREA } from "./config.mjs";
 import { hasTag, toAreaTag } from "./tasks.mjs";
+import { taskSurface } from "./task-text.mjs";
 
 const initials = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ";
 const compact = text => text.normalize("NFC").replace(/[\s_]/g, "").toLowerCase();
@@ -60,12 +61,12 @@ export function shortcutTrigger(line, ch) {
   const start = ch - match[1].length - 1;
   const { offset } = taskPrefix(line);
   if (start !== offset && !TASK_LINE_PATTERN.test(line)) return null;
-  if ((line.slice(0, start).match(/`+/g) || []).length % 2) return null;
+  if (taskSurface(line)[start] !== ";") return null;
   return { start, query: match[1] };
 }
 
 export function completions(line, settings, query) {
-  const items = /(?:^|\s)#area\/\S+/.test(line) ? [] : matchingAreas(settings, query);
+  const items = /(?:^|\s)#area\/\S+/.test(taskSurface(line)) ? [] : matchingAreas(settings, query);
   if (!query && taskPrefix(line).insert) items.unshift({ area: "", shortcut: "" });
   return items;
 }
