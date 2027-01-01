@@ -1,5 +1,5 @@
 /* Inline Document Form Sheet & Editorial Writing Surface */
-.rs-doc-active .metadata-property:is(
+.view-content.rs-doc-active .metadata-property:is(
   [data-property-key="record-studio"],
   [data-property-key="type"],
   [data-property-key="title"],
@@ -8,9 +8,14 @@
   [data-property-key="starred"],
   [data-property-key="source"],
   [data-property-key="review"],
-  [data-property-key="fields"]
+  [data-property-key="fields"],
+  [data-property-key="tags"]
 ) {
-  display: none;
+  display: none !important;
+}
+
+.view-content.rs-doc-active.rs-doc-no-extra .metadata-container {
+  display: none !important;
 }
 
 .rs-doc-host {
@@ -88,6 +93,10 @@
   height: 28px;
   font-size: 12px;
   padding-inline: 7px;
+}
+
+.rs-doc-actions button.rs-action[aria-pressed="true"] {
+  opacity: 0.86;
 }
 
 .rs-doc-collapsed .rs-doc-content {
@@ -199,6 +208,18 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.rs-doc-more-hint.rs-doc-more-filled {
+  color: var(--text-normal);
+  opacity: 0.92;
+  font-weight: 520;
+}
+
+.rs-doc-card input[type="date"].rs-date-empty,
+.rs-dialog input[type="date"].rs-date-empty {
+  color: var(--rs-dim);
+  opacity: 0.72;
 }
 
 .rs-doc-sub {

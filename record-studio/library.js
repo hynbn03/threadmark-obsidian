@@ -88,6 +88,7 @@ class Library extends ItemView {
     action(header,"folder-search","연결 탐색기",()=>p.openExplorer());
     action(header,"book-open","사용법과 양식 문법 가이드",()=>new Guide(p).open());
     action(header,"sliders-horizontal","양식 관리",()=>new Manager(p).open(),"양식 관리").addClass("rs-manage");
+    action(header,"file-plus-2","새 양식 노트 만들기",()=>p.createFormNote());
     this.newRecord=action(header,"plus","양식을 골라 기록",()=>{
       if(this.create)p.edit(quickRow("",this.filter,p,this.create));
       else p.pick(this.filter.collection,this.filter);

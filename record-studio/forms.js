@@ -217,9 +217,21 @@ class Edit extends Modal {
         group=box.createDiv("rs-grid");
         boxes.push({box,section,defs});
       }
-      for(const def of defs) {
+      for(let i=0; i<defs.length; i++) {
+        const def=defs[i];
         const el=wellness.isDose(type.id)&&["actual","scheduled"].includes(def.key)
           ?clockField(group,def.label,row.fields[def.key],this):field(group,def,row.fields[def.key]);
+        if (def.type!=="long") {
+          const prevLong = i===0 || defs[i-1].type==="long";
+          const nextLong = i===defs.length-1 || defs[i+1].type==="long";
+          if (prevLong && nextLong) el.parentElement.addClass("rs-full");
+        }
+        if (def.type==="date") {
+          const syncEmpty=()=>el.classList.toggle("rs-date-empty",!el.value);
+          syncEmpty();
+          el.addEventListener("input",syncEmpty);
+          el.addEventListener("change",syncEmpty);
+        }
         this.inputs.push([def.key,el]);
         if(def.type==="text"&&el.tagName==="INPUT"&&(!wellness.isDose(type.id)||def.key==="medicine")) suggestFields.push([def.key,el]);
       }
@@ -297,6 +309,10 @@ class Edit extends Modal {
     }
     this.tag = field(grid,{ label:"태그", placeholder:"쉼표 또는 공백으로 구분" },row.tags.join(", "));
     this.review = field(grid,{ label:"다시 볼 날짜", type:"date" }, row.review);
+    const syncReviewEmpty=()=>this.review.classList.toggle("rs-date-empty",!this.review.value);
+    syncReviewEmpty();
+    this.review.addEventListener("input",syncReviewEmpty);
+    this.review.addEventListener("change",syncReviewEmpty);
     if (type.review || row.review) {
       const shortcuts = strip(grid,"rs-full");
       for (const d of [1,3,7,14]) action(shortcuts,"calendar-plus",d+"일 후 복습",() => {
@@ -316,10 +332,6 @@ class Edit extends Modal {
       }
     }
     const foot = footer(root);
-    if (row.path) action(foot,"file-text","Markdown 열기",() => {
-      this.close();
-      p.openNote(row.path);
-    });
     action(foot,"x","취소",() => { this.discard = true; this.close(); }, "취소");
     this.saveBtn = action(foot, "check", "저장", () => this.submit(), "저장");
     this.saveBtn.addClass("mod-cta");

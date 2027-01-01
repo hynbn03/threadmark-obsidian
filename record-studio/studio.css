@@ -170,10 +170,11 @@ button.rs-more { margin: 10px auto; }
 /* Contain the date slide without adding a scroll container around the list. */
 .rs-slide-frame:has(> .rs-desk-list, > .rs-agenda-body > .rs-month-nav) { overflow-x: clip; }
 .rs-dialog .rs-star { margin-left: auto; }
+.rs-dialog .rs-line:has(.rs-top-open) .rs-star { margin-left: 0; }
 .rs-dialog textarea.rs-title,.rs-dialog textarea.rs-body {
   display: block; width: 100%; border: 0; padding: 6px 0; box-shadow: none; background: transparent;
 }
-.rs-dialog textarea.rs-title { field-sizing: content; height: auto; font-size: 21px; font-weight: 620; line-height: 1.4; min-height: 43px; max-height: 24vh; resize: none; overflow-wrap: anywhere; }
+.rs-dialog textarea.rs-title { field-sizing: content; height: auto; font-size: 21px; font-weight: 620; line-height: 1.4; min-height: 43px; max-height: 24vh; resize: none; overflow-wrap: anywhere; border-bottom: 1px solid var(--rs-rule); margin-bottom: 4px; }
 .rs-dialog textarea:is(.rs-title,.rs-body):focus-visible {
   outline: none; border-radius: 0; box-shadow: inset 0 -2px var(--interactive-accent);
 }
@@ -232,7 +233,7 @@ button.rs-more { margin: 10px auto; }
 .rs-writing textarea.rs-body { min-height: 200px; line-height: 1.75; font-size: 15px; }
 .rs-dialog textarea.rs-body { max-height: 45vh; }
 .rs-dialog .rs-top-open { margin-left: auto; }
-.rs-dialog .rs-primary-fields { margin: 4px 0 12px; padding-bottom: 12px; border-bottom: 1px solid var(--rs-rule); }
+.rs-dialog .rs-primary-fields { border-top: 0; margin: 0 0 10px; padding: 10px 0 12px; border-bottom: 1px solid var(--rs-rule); }
 .rs-dialog .rs-tools-drawer { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--rs-rule); }
 .rs-dialog .rs-tools-body { padding-top: 6px; }
 .modal.rs-guide-modal { width: min(700px,94vw); }
@@ -638,17 +639,18 @@ small.rs-target,.rs-no-branch { color: var(--text-muted); font-size: 12px; }
 }
 
 .rs-tier { width: 100%; min-width: 0; padding: 8px 0 0; border-top: 1px solid var(--rs-rule); }
-.rs-tier summary { display: list-item; padding: 4px; border-radius: 4px; color: var(--text-normal); }
+.rs-tier summary { display: list-item; padding: 4px 0; border-radius: 4px; color: var(--text-normal); }
 .rs-tier summary:hover { background: var(--rs-hover); }
 .rs-tier summary::marker { color: var(--rs-key); }
-.rs-tier > summary.rs-section {
+.rs-tier > summary.rs-section, .rs-tools-drawer > summary.rs-section {
   list-style: none;
   display: grid;
   grid-template-columns: minmax(0,1fr) 18px;
   align-items: center;
   gap: 3px 8px;
-  padding: 6px 5px 8px;
+  padding: 6px 0 8px;
 }
+.rs-tools-drawer[open] .rs-chevron { transform: rotate(90deg); color: var(--rs-key); }
 .rs-section-name { font-size: 14px; font-weight: 620; }
 .rs-chevron { display: grid; place-items: center; color: var(--rs-dim); }
 .rs-tier[open] .rs-chevron { transform: rotate(90deg); color: var(--rs-key); }

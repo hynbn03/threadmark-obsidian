@@ -1,7 +1,5 @@
 'use strict';
 
-const { sourceBody } = require('./links');
-
 const SUMMARY_START = '<!-- record-studio:fields:start -->';
 const SUMMARY_END = '<!-- record-studio:fields:end -->';
 const BLOCK_RE = /(?:^|\r?\n)<!-- record-studio:fields:start -->[\s\S]*?<!-- record-studio:fields:end -->(?:\r?\n)?/;
@@ -48,14 +46,8 @@ function syncBodyFields(body, row, type) {
     return text.slice(0, existing.index) + prefix + block + suffix + text.slice(existing.index + existing[0].length);
   }
   if (!block) return text;
-  const ownedSource = row.source ? sourceBody({ ...row, body: text }) : { owned: false, body: text };
-  if (ownedSource.owned) {
-    const firstLine = text.split(/\r?\n/, 1)[0];
-    const rest = ownedSource.body.replace(/^\r?\n+/, '');
-    return rest ? `${firstLine}\n\n${block}\n\n${rest}` : `${firstLine}\n\n${block}\n`;
-  }
-  const rest = text.replace(/^\r?\n+/, '');
-  return rest ? `${block}\n\n${rest}` : `${block}\n`;
+  const trimmed = text.replace(/\s+$/, '');
+  return trimmed ? `${trimmed}\n\n${block}\n` : `${block}\n`;
 }
 
 module.exports = { SUMMARY_START, SUMMARY_END, renderSummary, stripSummary, syncBodyFields };

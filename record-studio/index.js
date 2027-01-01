@@ -164,6 +164,12 @@ module.exports = class Studio extends Plugin {
         if(this.prefs.filePins.some(follows)) this.updateFromControl(({filePins})=>({
           filePins:[...new Set(filePins.map(key=>follows(key)?file.path+key.slice(oldPath.length):key))]
         }));
+        if(file?.extension==="md" && typeof oldPath==="string" && validPath(file.path)) {
+          const oldStem=oldPath.slice(oldPath.lastIndexOf("/")+1).replace(/\.md$/i,"");
+          if(oldStem && oldStem!==file.basename) {
+            setTimeout(()=>void this.syncTitleOnRename(file,oldStem),180);
+          }
+        }
       }
       for(const edit of this.openEdits) {
         if(edit.row.path && [file.path,oldPath].includes(edit.row.path) && !edit.saving) edit.externalChange();
@@ -322,6 +328,18 @@ module.exports = class Studio extends Plugin {
       return {folderForms:next};
     });
     if (ok) new Notice("폴더 기본 양식을 해제했습니다.");
+  }
+  async syncTitleOnRename(file,oldStem) {
+    if (this.stopped || this.settingsBlocked) return;
+    if (this.app.vault.getAbstractFileByPath(file.path)!==file) return;
+    let row;
+    try { row=await this.store.read(file,false); }
+    catch { return; }
+    if (!row || row.title!==oldStem || row.title===file.basename) return;
+    try {
+      await this.write({...row,title:file.basename},false);
+      this.docSheet?.refreshPath(file.path);
+    } catch {}
   }
   async autoApplyFolderForm(file,formId) {
     if (this.stopped || this.settingsBlocked) return;

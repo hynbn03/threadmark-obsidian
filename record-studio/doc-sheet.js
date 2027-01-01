@@ -4,10 +4,11 @@ const { layout, sectionNames } = require("./depth");
 const { isDetail } = require("./specialties");
 const { tags } = require("./model");
 const { syncBodyFields } = require("./doc-sync");
-const { validPath } = require("./store");
+const { validPath, extraHeader } = require("./store");
 
 const HOST_CLS = "rs-doc-host";
 const ACTIVE_CLS = "rs-doc-active";
+const NO_EXTRA_CLS = "rs-doc-no-extra";
 const BODY_SKIP_KEYS = new Set(["poem", "draft"]);
 
 function readFieldValue(el) {
@@ -20,27 +21,61 @@ class DocSheetController {
     this.leaves = new WeakMap();
     this.collapsed = new Set();
     this.savingPaths = new Set();
+    this.recentSaves = new Map();
     this.timers = new Map();
+    this.pendingFlush = new Map();
+    this.queues = new Map();
   }
 
   register() {
     const { p } = this;
-    const refreshActive = () => this.refreshAll();
+    const refreshActive = () => {
+      void this.flushAll();
+      this.refreshAll();
+    };
     p.registerEvent(p.app.workspace.on("active-leaf-change", refreshActive));
-    p.registerEvent(p.app.workspace.on("layout-change", refreshActive));
-    p.registerEvent(p.app.workspace.on("file-open", refreshActive));
+    p.registerEvent(p.app.workspace.on("layout-change", () => this.refreshAll()));
+    p.registerEvent(p.app.workspace.on("file-open", () => this.refreshAll()));
     p.registerEvent(p.app.vault.on("modify", file => {
-      if (file?.path && !this.savingPaths.has(file.path)) this.refreshPath(file.path);
+      if (!file?.path) return;
+      if (this.savingPaths.has(file.path) || (this.recentSaves.get(file.path) || 0) > Date.now()) return;
+      this.refreshPath(file.path);
     }));
-    p.registerEvent(p.app.vault.on("rename", (file) => {
+    p.registerEvent(p.app.vault.on("rename", file => {
       if (file?.path) this.refreshAll();
     }));
+    const flushPage = () => { void this.flushAll(); };
+    p.registerDomEvent(window, "pagehide", flushPage);
+    p.registerDomEvent(document, "visibilitychange", () => { if (document.hidden) flushPage(); });
     p.register(() => {
+      void this.flushAll();
       for (const timer of this.timers.values()) clearTimeout(timer);
       this.timers.clear();
+      this.pendingFlush.clear();
       this.unmountAll();
     });
     p.app.workspace.onLayoutReady(() => this.refreshAll());
+  }
+
+  flushAll() {
+    const jobs = [];
+    for (const [key, fn] of [...this.pendingFlush.entries()]) {
+      this.pendingFlush.delete(key);
+      jobs.push(fn());
+    }
+    return Promise.all(jobs);
+  }
+
+  enqueuePath(path, task) {
+    const prev = this.queues.get(path) || Promise.resolve();
+    const next = prev.then(task, task);
+    const settled = next.then(() => {
+      if (this.queues.get(path) === settled) this.queues.delete(path);
+    }, () => {
+      if (this.queues.get(path) === settled) this.queues.delete(path);
+    });
+    this.queues.set(path, settled);
+    return next;
   }
 
   unmountAll() {
@@ -53,6 +88,7 @@ class DocSheetController {
     const el = leaf?.view?.contentEl;
     if (!el) return;
     el.removeClass(ACTIVE_CLS);
+    el.removeClass(NO_EXTRA_CLS);
     for (const node of el.querySelectorAll("." + HOST_CLS)) node.remove();
     this.leaves.delete(leaf);
   }
@@ -117,9 +153,11 @@ class DocSheetController {
     const { p } = this;
     const root = view.contentEl;
     root.addClass(ACTIVE_CLS);
+    root.toggleClass(NO_EXTRA_CLS, !(row[extraHeader]?.length));
     for (const old of root.querySelectorAll("." + HOST_CLS)) old.remove();
     const type = p.kind(row.type);
     const hosts = [];
+    const syncers = [];
     const targets = this.mountTargets(view);
     const isCollapsed = this.collapsed.has(row.path);
 
@@ -130,15 +168,16 @@ class DocSheetController {
       if (meta) meta.after(host);
       else container.prepend(host);
       hosts.push(host);
-      this.buildCard(host, leaf, file, row, type, isCollapsed);
+      syncers.push(this.buildCard(host, leaf, view, file, row, type, isCollapsed, syncers));
     }
 
-    this.leaves.set(leaf, { path: row.path, raw: row.raw, hosts });
+    this.leaves.set(leaf, { path: row.path, raw: row.raw, hosts, syncers });
   }
 
-  buildCard(host, leaf, file, initialRow, type, isCollapsed) {
+  buildCard(host, leaf, view, file, initialRow, type, isCollapsed, siblingSyncers) {
     const { p } = this;
     let currentRow = initialRow;
+    let dirty = false;
     const card = host.createDiv({ cls: "rs-doc-card" });
     card.style.setProperty("--ink", type.color || "#36ac97");
     if (isCollapsed) card.addClass("rs-doc-collapsed");
@@ -174,7 +213,10 @@ class DocSheetController {
     }, "본문 반영");
     reflectBtn.ariaPressed = String(reflectOn);
 
-    action(tools, "sliders-horizontal", "상세 편집 창 열기", () => p.edit(currentRow));
+    action(tools, "sliders-horizontal", "상세 편집 창 열기", async () => {
+      if (dirty) await persist({});
+      p.edit(currentRow);
+    });
     action(tools, "library", "기록실 열기", () => p.open());
     const toggle = action(tools, isCollapsed ? "chevron-down" : "chevron-up", isCollapsed ? "양식 펼치기" : "양식 접기", () => {
       const next = !card.classList.toggle("rs-doc-collapsed");
@@ -193,10 +235,20 @@ class DocSheetController {
 
     const renderGroup = (parent, defs) => {
       const grid = parent.createDiv("rs-doc-grid");
-      for (const def of defs) {
-        if (type.writing && BODY_SKIP_KEYS.has(def.key) && !currentRow.fields[def.key]) continue;
+      const visible = defs.filter(def => !(type.writing && BODY_SKIP_KEYS.has(def.key) && !currentRow.fields[def.key]));
+      for (let i = 0; i < visible.length; i++) {
+        const def = visible[i];
         const el = field(grid, def, currentRow.fields[def.key]);
-        if (def.type === "long") el.parentElement.addClass("rs-doc-span");
+        const isLong = def.type === "long";
+        const prevLong = i === 0 || visible[i - 1].type === "long";
+        const nextLong = i === visible.length - 1 || visible[i + 1].type === "long";
+        if (isLong || (prevLong && nextLong)) el.parentElement.addClass("rs-doc-span");
+        if (def.type === "date") {
+          const syncEmpty = () => el.classList.toggle("rs-date-empty", !el.value);
+          syncEmpty();
+          el.addEventListener("input", syncEmpty);
+          el.addEventListener("change", syncEmpty);
+        }
         inputs.push([def.key, el]);
       }
       if (!grid.childElementCount) grid.remove();
@@ -206,28 +258,66 @@ class DocSheetController {
 
     const extraSections = Object.entries(groups).filter(([sec, defs]) => sec !== "core" && defs.length);
     const hasExtraValue = extraSections.some(([, defs]) => defs.some(d => currentRow.fields[d.key]));
+    let moreHint = null;
+    const extraDefs = extraSections.flatMap(([, defs]) => defs);
+    const updateMoreHint = () => {
+      if (!moreHint) return;
+      const filled = extraDefs
+        .map(d => {
+          const pair = inputs.find(([k]) => k === d.key);
+          const val = pair ? readFieldValue(pair[1]).trim() : (currentRow.fields[d.key] || "").trim();
+          return val ? `${d.label}: ${val.split(/\r?\n/, 1)[0].slice(0, 28)}` : "";
+        })
+        .filter(Boolean);
+      if (filled.length) {
+        moreHint.textContent = filled.slice(0, 2).join(" · ") + (filled.length > 2 ? ` +${filled.length - 2}` : "");
+        moreHint.addClass("rs-doc-more-filled");
+      } else {
+        moreHint.textContent = extraDefs.map(d => d.label).slice(0, 4).join(" · ");
+        moreHint.removeClass("rs-doc-more-filled");
+      }
+    };
     if (extraSections.length) {
       const more = bodyWrap.createEl("details", { cls: "rs-doc-more" });
       more.open = hasExtraValue;
       const summary = more.createEl("summary");
       summary.createSpan({ text: "세부·심화 항목" });
-      const labels = extraSections.flatMap(([, defs]) => defs.map(d => d.label)).slice(0, 4).join(" · ");
-      if (labels) summary.createSpan({ cls: "rs-doc-more-hint", text: labels });
+      moreHint = summary.createSpan({ cls: "rs-doc-more-hint" });
       for (const [sec, defs] of extraSections) {
         const sub = more.createDiv("rs-doc-sub");
         sub.createEl("div", { cls: "rs-doc-sub-title", text: names[sec] });
         renderGroup(sub, defs);
       }
+      updateMoreHint();
     }
 
     const metaRow = bodyWrap.createDiv("rs-doc-meta");
     const tagInput = field(metaRow, { label: "태그", placeholder: "쉼표 또는 공백으로 구분" }, currentRow.tags.join(", "));
     const reviewInput = field(metaRow, { label: "다시 볼 날짜", type: "date" }, currentRow.review);
+    const syncReviewEmpty = () => reviewInput.classList.toggle("rs-date-empty", !reviewInput.value);
+    syncReviewEmpty();
+    reviewInput.addEventListener("input", syncReviewEmpty);
+    reviewInput.addEventListener("change", syncReviewEmpty);
 
-    if (type.writing) {
-      const tip = bodyWrap.createDiv({ cls: "rs-doc-tip", text: "본문과 원고는 아래 편집기에서 자유롭게 작성하세요. 위 항목들은 문서 속성과 요약에 함께 기록됩니다." });
-      tip.setAttribute("aria-live", "off");
-    }
+    const focusEditor = () => {
+      if (typeof view?.editor?.focus === "function") view.editor.focus();
+    };
+
+    const syncValuesFrom = (saved) => {
+      currentRow = saved;
+      dirty = false;
+      star.ariaPressed = String(saved.starred);
+      reflectBtn.ariaPressed = String(p.prefs.autoReflect !== false);
+      for (const [key, el] of inputs) {
+        const val = saved.fields[key] || "";
+        if (el.value !== val) el.value = val;
+      }
+      const nextTags = saved.tags.join(", ");
+      if (tagInput.value !== nextTags) tagInput.value = nextTags;
+      if (reviewInput.value !== (saved.review || "")) reviewInput.value = saved.review || "";
+      syncReviewEmpty();
+      updateMoreHint();
+    };
 
     const collectDraft = (patch = {}) => {
       const fields = { ...currentRow.fields };
@@ -251,50 +341,92 @@ class DocSheetController {
       return nextRow;
     };
 
-    const persist = async (patch = {}) => {
+    const timerKey = host;
+    const clearPending = () => {
+      const oldTimer = this.timers.get(timerKey);
+      if (oldTimer) { clearTimeout(oldTimer); this.timers.delete(timerKey); }
+      this.pendingFlush.delete(timerKey);
+    };
+
+    const persist = (patch = {}) => {
+      clearPending();
       const path = currentRow.path;
-      const oldTimer = this.timers.get(path);
-      if (oldTimer) { clearTimeout(oldTimer); this.timers.delete(path); }
-      this.savingPaths.add(path);
-      status.textContent = "저장 중…";
-      try {
-        // Re-read the latest disk body so edits made in Obsidian's Markdown editor below are never overwritten.
-        const fresh = await p.store.read(file, false);
-        if (!fresh) throw Error("노트를 다시 읽어 주세요.");
-        currentRow = fresh;
-        const next = collectDraft(patch);
-        const saved = await p.write(next, false);
-        currentRow = saved;
-        status.textContent = "문서에 반영됨";
-        const entry = this.leaves.get(leaf);
-        if (entry) entry.raw = saved.raw;
-        if (patch.type) {
+      return this.enqueuePath(path, async () => {
+        if (!host.isConnected && !dirty && !Object.keys(patch).length) return;
+        this.savingPaths.add(path);
+        if (status.isConnected) status.textContent = "저장 중…";
+        try {
+          const fresh = await p.store.read(file, false);
+          if (!fresh) throw Error("노트를 다시 읽어 주세요.");
+          currentRow = fresh;
+          const next = collectDraft(patch);
+          const saved = await p.write(next, false);
+          currentRow = saved;
+          dirty = false;
+          this.recentSaves.set(path, Date.now() + 350);
+          if (status.isConnected) status.textContent = "문서에 반영됨";
+          const entry = this.leaves.get(leaf);
+          if (entry) entry.raw = saved.raw;
+          for (const syncSibling of siblingSyncers) {
+            if (syncSibling !== syncValuesFrom) syncSibling(saved);
+          }
+          if (patch.type) {
+            this.savingPaths.delete(path);
+            this.renderLeaf(leaf, view, file, saved);
+            return;
+          }
+          setTimeout(() => { if (status.isConnected && status.textContent === "문서에 반영됨") status.textContent = ""; }, 2200);
+        } catch (e) {
+          if (status.isConnected) status.textContent = "";
+          new Notice(e.message);
+        } finally {
           this.savingPaths.delete(path);
-          this.renderLeaf(leaf, leaf.view, file, saved);
-          return;
         }
-        setTimeout(() => { if (status.isConnected && status.textContent === "문서에 반영됨") status.textContent = ""; }, 2200);
-      } catch (e) {
-        status.textContent = "";
-        new Notice(e.message);
-      } finally {
-        this.savingPaths.delete(path);
-      }
+      });
     };
 
     const schedule = () => {
-      const path = currentRow.path;
-      status.textContent = "입력 중…";
-      const old = this.timers.get(path);
+      dirty = true;
+      if (status.isConnected) status.textContent = "입력 중…";
+      const old = this.timers.get(timerKey);
       if (old) clearTimeout(old);
-      this.timers.set(path, setTimeout(() => {
-        this.timers.delete(path);
+      this.pendingFlush.set(timerKey, () => persist({}));
+      this.timers.set(timerKey, setTimeout(() => {
+        this.timers.delete(timerKey);
+        this.pendingFlush.delete(timerKey);
         void persist({});
       }, 650));
     };
 
-    bodyWrap.addEventListener("input", schedule);
-    bodyWrap.addEventListener("change", () => void persist({}));
+    bodyWrap.addEventListener("input", () => { updateMoreHint(); schedule(); });
+    bodyWrap.addEventListener("change", () => { updateMoreHint(); dirty = true; void persist({}); });
+    card.addEventListener("focusout", e => {
+      if (dirty && (!e.relatedTarget || !card.contains(e.relatedTarget))) {
+        void persist({});
+      }
+    });
+    bodyWrap.addEventListener("keydown", e => {
+      if (e.isComposing || e.keyCode === 229) return;
+      const target = e.target;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        if (dirty) void persist({});
+        focusEditor();
+        return;
+      }
+      if (e.key === "Enter" && target?.tagName === "INPUT") {
+        e.preventDefault();
+        const focusables = [...bodyWrap.querySelectorAll("input, select, textarea")].filter(el => el.offsetParent !== null);
+        const idx = focusables.indexOf(target);
+        if (idx >= 0 && idx + 1 < focusables.length) focusables[idx + 1].focus();
+        else {
+          if (dirty) void persist({});
+          focusEditor();
+        }
+      }
+    });
+
+    return syncValuesFrom;
   }
 }
 
