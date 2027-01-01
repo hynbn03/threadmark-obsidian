@@ -13,6 +13,7 @@ const { contextOf } = require("./facets");
 const { isDetail } = require("./specialties");
 const { sourceBody } = require("./links");
 const {VIEW}=require("./model");
+const {FOLDER}=require("./store");
 const mainButtons=".rs-open, tbody td:first-child button";
 const fieldOrder=new Intl.Collator("ko",{numeric:true});
 const {Shelf}=require("./tab-view");
@@ -36,6 +37,18 @@ function actions(anchor) {
     menu.showAtPosition({x,y});
   };
   return {menu,add,show};
+}
+function cleanSnippet(text) {
+  return String(text ?? "")
+    .replace(/<!--\s*record-studio:fields:start\s*-->[\s\S]*?<!--\s*record-studio:fields:end\s*-->/g, " ")
+    .replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_, target, alias) => (alias !== undefined ? alias : target.split("/").pop()).trim())
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/^\s*(?:>\s?)+/gm, "")
+    .replace(/^\s*#{1,6}\s+/gm, "")
+    .replace(/^\s*(?:[-*]|\d+\.)\s+/gm, "")
+    .replace(/\*\*|__|~~|\*|`/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 function quickRow(value, filter, p, create) {
   const {type,collection}=filter;
@@ -511,6 +524,11 @@ class Library extends ItemView {
     if (row.sourceIssue) meta.createSpan({cls:"rs-issue",text:row.sourceIssue});
     if (status) meta.createSpan({text:row.fields[status.key]});
     if (row.review) meta.createSpan({cls:due(row)?"rs-due":"",text:"복습 "+row.review.slice(5)});
+    const dir = row.path?.includes("/") ? row.path.slice(0, row.path.lastIndexOf("/")) : "";
+    if (dir && dir !== FOLDER) {
+      const folderLabel = dir.split("/").pop();
+      meta.createSpan({cls:"rs-folder-crumb",text:folderLabel,attr:{title:dir}});
+    }
     const copy=main.createSpan("rs-copy");
     copy.createEl("strong",{text:row.title});
     const {when,time,where}=contextOf(row,type);
@@ -518,9 +536,10 @@ class Library extends ItemView {
     if (facts.length) copy.createSpan({cls:"rs-facts",text:facts.join("  ·  ")});
     const values=(extras(row.fields)||[]).filter(([,value])=>value);
     if(values.length) copy.createSpan({cls:"rs-snippet",text:values.map(([k,v])=>k+" "+v).join(" · ")});
-    const prose = sourceBody(row).body;
+    const prose = cleanSnippet(sourceBody(row).body);
     const preview = prose || type.fields.find(f=>!f.hidden && f!==status && row.fields[f.key]);
-    if (preview) copy.createSpan({cls:"rs-snippet",text:(prose || row.fields[preview.key]).slice(0,180)});
+    const snippet = (prose || (preview ? cleanSnippet(row.fields[preview.key]) : "")).slice(0,180);
+    if (snippet) copy.createSpan({cls:"rs-snippet",text:snippet});
     const words=new Set(row.title.split(/\s+/));
     const tags=row.tags.map(x=>"#"+x).filter(tag=>!words.has(tag));
     if(tags.length) copy.createSpan({cls:"rs-tags",text:tags.join("  ")});
@@ -559,6 +578,9 @@ class Library extends ItemView {
       });
     }
     add("network","연결 탐색",()=>p.openExplorer(row.path));
+    const dir = row.path?.includes("/") ? row.path.slice(0, row.path.lastIndexOf("/")) : "";
+    if (dir && dir !== FOLDER)
+      add("folder-open","폴더에서 보기",()=>p.openExplorer().then(v=>v?.openFolder ? v.openFolder(dir) : v?.go?.({mode:"folder",path:dir},true)));
     add("panels-top-left","분야 작업대에서 비교",()=>require("./lab-view").openLab(p,p.rows,row));
     const {when,where}=contextOf(row,p.kind(row.type));
     if(where || row.fields.map || row.fields.$geo)

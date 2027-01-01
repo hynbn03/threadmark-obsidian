@@ -358,4 +358,4 @@ class RecordStore {
   }
 }
 
-module.exports = { RecordStore, recordFile, extraHeader, parse, validPath, validate, METADATA, enqueue, whenIdle };
+module.exports = { RecordStore, recordFile, extraHeader, FOLDER, parse, validPath, validate, METADATA, enqueue, whenIdle };
