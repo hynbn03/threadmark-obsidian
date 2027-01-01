@@ -87,12 +87,35 @@ function field(parent, def, value = "") {
   } else {
     if (!long) el.type = def.type || "text";
     if (el.type === "number") el.step = "any";
-    el.placeholder = def.placeholder || "";
+    el.placeholder = def.placeholder || (def.type === "url" ? "https://..." : "");
   }
   if (long) fillText(el,value);
   else {
     el.value = value;
     if (el.tagName === "INPUT" && el.value !== value && value) { el.type = "text"; el.value = value; }
+  }
+  if (el.tagName === "SELECT") {
+    const syncEmpty = () => el.classList.toggle("rs-select-empty", !el.value);
+    syncEmpty();
+    el.addEventListener("change", syncEmpty);
+  } else if (!long && def.type === "url") {
+    label.addClass("rs-field-url");
+    const btn = label.createEl("button", {
+      cls: "rs-url-open",
+      attr: { type: "button", "aria-label": "링크 열기", title: "링크 열기" }
+    });
+    glyph(btn, "external-link");
+    const isHttpUrl = () => /^https?:\/\//i.test((el.value || "").trim());
+    const syncUrl = () => { btn.disabled = !isHttpUrl(); };
+    syncUrl();
+    el.addEventListener("input", syncUrl);
+    el.addEventListener("change", syncUrl);
+    btn.onclick = e => {
+      e.preventDefault();
+      e.stopPropagation();
+      const url = (el.value || "").trim();
+      if (/^https?:\/\//i.test(url)) window.open(url, "_blank", "noopener,noreferrer");
+    };
   }
   return el;
 }

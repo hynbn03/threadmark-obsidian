@@ -399,6 +399,20 @@ class Builder extends StudioModal {
     this.modalEl.addClass("rs-builder-modal");
     const builtin = isPreset ? getBuiltin(p,t.id) : null;
     const builtinKeys = new Set(builtin?.fields.map(f=>f.key) || []);
+    const presetTiers = new Map();
+    if (isPreset) {
+      if (builtin) {
+        for (const [sec, list] of Object.entries(layout(builtin, {}))) {
+          for (const f of list) presetTiers.set(f.key, sec);
+        }
+      }
+      for (const [sec, list] of Object.entries(layout(t, {}))) {
+        for (const f of list) presetTiers.set(f.key, sec);
+      }
+    }
+    const builderTierChoices = isPreset
+      ? { core:"첫 화면", more:"추가 정보", deep:"심화", expert:"전문가" }
+      : tierChoices;
     const previous = (copy || isPreset) ? null : t;
     this.setTitle(isPreset ? "프리셋 편집" : previous ? "양식 편집" : "내 양식 만들기");
 
@@ -510,7 +524,10 @@ class Builder extends StudioModal {
       const kind = choose(box,"입력 방식",Object.values(kinds),kinds[def.type] || "텍스트");
       kind.disabled = lockType;
       if (lockType) kind.title = "기존 기록 보호를 위해 입력 방식은 고정됩니다.";
-      const tier = chooseMap(box,"표시 단계",tierChoices,def.tier || "");
+      const initialTier = isPreset
+        ? (def.tier || (def.key && presetTiers.get(def.key)) || "core")
+        : (def.tier || "");
+      const tier = chooseMap(box,"표시 단계",builderTierChoices,initialTier);
       const placeholder = field(box,{label:"안내문",placeholder:"입력 칸에 표시할 안내 문구"},def.placeholder || "");
       placeholder.parentElement.addClass("rs-field-placeholder");
       const options = field(box,{label:"선택지",placeholder:"예정, 관람, 재방문"},def.options?.join(", "));

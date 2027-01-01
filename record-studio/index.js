@@ -566,7 +566,6 @@ module.exports = class Studio extends Plugin {
   async open(scope) {
     const view=await this.show(VIEW);
     if(scope) view.change({...initialFilter(),scope,sort:"review"});
-    else view.quick?.focus();
     return view;
   }
   async openExplorer(path) {

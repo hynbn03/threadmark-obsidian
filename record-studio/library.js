@@ -12,6 +12,8 @@ const { inherit, extras } = require("./context");
 const { contextOf } = require("./facets");
 const { isDetail } = require("./specialties");
 const { sourceBody } = require("./links");
+const { stripSummary } = require("./doc-sync");
+const { PreviewPanel, QuickPreviewModal } = require("./preview");
 const {VIEW}=require("./model");
 const {FOLDER}=require("./store");
 const mainButtons=".rs-open, tbody td:first-child button";
@@ -38,44 +40,99 @@ function actions(anchor) {
   };
   return {menu,add,show};
 }
-function cleanSnippet(text) {
+const ZOTERO_META_RE = /^(?:Citekey|Authors?|Year|DOI|URL|Title|Journal|Tags|Date|Created|Modified)\s*:\s*.*$/i;
+const BOILERPLATE_LINE_RE = /^(?:to\s*do|review|idea|day\s*planner)\s*:?$/i;
+const HR_RE = /^(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/;
+
+function normalizeCompare(text) {
   return String(text ?? "")
-    .replace(/<!--\s*record-studio:fields:start\s*-->[\s\S]*?<!--\s*record-studio:fields:end\s*-->/g, " ")
-    // Strip fenced code blocks including unclosed trailing fences (e.g. ```tasks ...).
-    .replace(/(?:^|\r?\n)[ \t]*(`{3,})[^\n]*(?:\r?\n[\s\S]*?(?:\r?\n[ \t]*\1[ \t]*(?=\r?\n|$)|$)|$)/g, " ")
-    .replace(/(?:^|\r?\n)[ \t]*(~{3,})[^\n]*(?:\r?\n[\s\S]*?(?:\r?\n[ \t]*\1[ \t]*(?=\r?\n|$)|$)|$)/g, " ")
-    // Strip Templater and Mustache expressions including truncated ones.
-    .replace(/<%[\s\S]*?(?:%>|$)/g, " ")
-    .replace(/\{\{[\s\S]*?(?:\}\}|$)/g, " ")
-    // Strip horizontal rules.
-    .replace(/^[ \t]*(?:-[ \t]*){3,}$|^[ \t]*(?:\*[ \t]*){3,}$|^[ \t]*(?:_[ \t]*){3,}$/gm, " ")
-    // Strip blockquotes and heading markers.
-    .replace(/^[ \t]*(?:>[ \t]?)+/gm, "")
-    .replace(/^[ \t]*#{1,6}[ \t]+/gm, "")
-    // Strip bracketed daily section markers and empty checkboxes.
-    .replace(/\[\s*(?:to\s*do|review|idea|day\s*planner)\s*\]/gi, " ")
-    .replace(/^[ \t]*(?:[-*+]|\d+\.)?[ \t]*\[\s\][ \t]*/gm, "")
-    .replace(/\[\s\]/g, " ")
-    .replace(/^[ \t]*(?:[-*+]|\d+\.)[ \t]+/gm, "")
-    // Strip standalone boilerplate daily section heading lines.
-    .replace(/^[ \t]*(?:to\s*do|review|idea|day\s*planner)[ \t]*:?[ \t]*$/gim, " ")
-    // Unwrap links and strip inline formatting markers.
+    .normalize("NFC")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .replace(/^[\s"'“”‘’()[\].,:;\-–—]+|[\s"'“”‘’()[\].,:;\-–—]+$/g, "")
+    .trim();
+}
+
+function titleEchoCandidates(title) {
+  const candidates = new Set();
+  const norm = normalizeCompare(title);
+  if (norm) candidates.add(norm);
+  const raw = String(title ?? "").trim();
+  const citeMatch = raw.match(/^@[^\s]+\s*[-–—:]\s*(.+)$/);
+  if (citeMatch) {
+    const after = normalizeCompare(citeMatch[1]);
+    if (after) candidates.add(after);
+  }
+  return candidates;
+}
+
+function unwrapInline(text) {
+  return text
     .replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_, target, alias) => (alias !== undefined ? alias : target.split("/").pop()).trim())
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
-    .replace(/\*\*|__|~~|\*|`/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
+    .replace(/\*\*|__|~~|\*|`/g, "");
+}
+
+function cleanSnippet(raw, title = "") {
+  const text = stripSummary(String(raw ?? ""))
+    // Strip fenced code blocks including unclosed trailing fences (e.g. ```tasks ...).
+    .replace(/(?:^|\r?\n)[ \t]*(`{3,})[^\n]*(?:\r?\n[\s\S]*?(?:\r?\n[ \t]*\1[ \t]*(?=\r?\n|$)|$)|$)/g, "\n")
+    .replace(/(?:^|\r?\n)[ \t]*(~{3,})[^\n]*(?:\r?\n[\s\S]*?(?:\r?\n[ \t]*\1[ \t]*(?=\r?\n|$)|$)|$)/g, "\n")
+    // Strip Templater and Mustache expressions including truncated ones.
+    .replace(/<%[\s\S]*?(?:%>|$)/g, " ")
+    .replace(/\{\{[\s\S]*?(?:\}\}|$)/g, " ");
+
+  const rawLines = text.split(/\r?\n/);
+  const lines = [];
+  for (let line of rawLines) {
+    line = line.trim();
+    if (!line || HR_RE.test(line)) continue;
+    line = line.replace(/^(?:>[ \t]?)+/, "").trim();
+    if (!line || HR_RE.test(line)) continue;
+    line = line.replace(/^#{1,6}[ \t]+/, "").trim();
+    if (!line) continue;
+    line = line.replace(/\[\s*(?:to\s*do|review|idea|day\s*planner)\s*\]/gi, " ").trim();
+    if (!line || BOILERPLATE_LINE_RE.test(line)) continue;
+
+    let checked = false;
+    const taskMatch = line.match(/^(?:[-*+]|\d+\.)?[ \t]*\[([ xX])\][ \t]*(.*)$/);
+    if (taskMatch) {
+      checked = taskMatch[1].toLowerCase() === "x";
+      line = taskMatch[2].trim();
+      if (!line) continue;
+    } else {
+      line = line.replace(/^(?:[-*+]|\d+\.)[ \t]+/, "").trim();
+    }
+    line = line.replace(/\[\s\]/g, " ");
+    line = unwrapInline(line).replace(/\s+/g, " ").trim();
+    if (!line || HR_RE.test(line) || BOILERPLATE_LINE_RE.test(line) || ZOTERO_META_RE.test(line)) continue;
+    lines.push(checked ? "✓ " + line : line);
+  }
+
+  const echoes = title ? titleEchoCandidates(title) : null;
+  if (echoes?.size) {
+    while (lines.length && echoes.has(normalizeCompare(lines[0]))) {
+      lines.shift();
+    }
+  }
+
+  const deduped = [];
+  for (const line of lines) {
+    if (deduped.length && deduped[deduped.length - 1] === line) continue;
+    deduped.push(line);
+  }
+  return deduped.join(" · ");
 }
 const snippetCache = new WeakMap();
 function rowSnippet(row, previewKey) {
   let entry = snippetCache.get(row);
   if (!entry) {
     const bodyText = typeof row.body === "string" ? sourceBody(row).body : "";
-    entry = { prose: cleanSnippet(bodyText), fields: Object.create(null) };
+    entry = { prose: cleanSnippet(bodyText, row.title || ""), fields: Object.create(null) };
     snippetCache.set(row, entry);
   }
   if (!previewKey) return entry.prose.slice(0, 180);
-  if (!(previewKey in entry.fields)) entry.fields[previewKey] = cleanSnippet(row.fields?.[previewKey]);
+  if (!(previewKey in entry.fields)) entry.fields[previewKey] = cleanSnippet(row.fields?.[previewKey], "");
   return entry.fields[previewKey].slice(0, 180);
 }
 function quickRow(value, filter, p, create) {
@@ -101,6 +158,9 @@ class Library extends ItemView {
     this.limit = 60;
     this.pendingQuick=0;
     this.queryFrame = null;
+    this.previewOpen = false;
+    this.previewPath = "";
+    this.previewTimer = null;
   }
   getViewType() { return VIEW; }
   getDisplayText() { return "기록실"; }
@@ -113,6 +173,7 @@ class Library extends ItemView {
     root.addClass("rs-view","rs-library");
     p.views.add(this);
     const hub = root.createDiv("rs-hub");
+    this.hub = hub;
     const header = strip(hub,"rs-header");
     header.createEl("h2",{text:"기록실"});
     const openResume = () => p.drafts.length>1 ? p.recoveryDialog() : p.resume();
@@ -222,6 +283,8 @@ class Library extends ItemView {
     this.toggle = action(bar,"list-filter","필터와 정렬",()=>{this.expanded=!this.expanded;this.draw();},"필터");
     action(bar,"bookmark","저장한 보기",e=>this.savedMenu(e.currentTarget));
     this.mode = action(bar,"table-2","표 보기",()=>{this.table=!this.table;this.draw();revealList(this.results);});
+    this.previewBtn = action(bar,"panel-right","미리보기",()=>this.togglePreview(),"미리보기");
+    this.previewBtn.ariaPressed = "false";
     this.extra = strip(hub,"rs-extra");
     this.collection = select(this.extra,"태그 모음",[],"",collection=>this.change({collection}));
     this.property = select(this.extra,"항목 조건",[],"",property=>this.change({property,value:""}));
@@ -231,16 +294,98 @@ class Library extends ItemView {
     this.warning.addClass("rs-warning");
     this.warningText=this.warning.createSpan();
     this.info = strip(hub,"rs-info");
-    this.results = hub.createDiv("rs-results");
+    const workspace = hub.createDiv("rs-workspace");
+    this.workspace = workspace;
+    this.results = workspace.createDiv("rs-results");
+    this.previewPane = workspace.createEl("aside",{cls:"rs-preview-pane"});
+    this.previewPane.hidden = true;
+    this.previewPanel = new PreviewPanel(p,this.previewPane,{onClose:()=>this.closePreview()});
     this.query.onkeydown=this.results.onkeydown=e=>this.navigate(e);
     this.results.onscroll=()=>{this.scrolled=this.results.scrollTop>0;};
     this.draw();
     void p.reload();
   }
+  rowByPath(path) {
+    if (!path) return null;
+    return this.p.rowsByPath?.get(path) || this.lastRows?.find(r => r.path === path) || null;
+  }
+  isWidePreview() {
+    return (this.contentEl?.clientWidth || 0) >= 820;
+  }
+  markPreviewing(path) {
+    if (!this.results) return;
+    for (const el of this.results.querySelectorAll(".is-previewing")) el.classList.remove("is-previewing");
+    if (!path) return;
+    for (const el of this.results.querySelectorAll("[data-record-path]")) {
+      if (el.dataset.recordPath === path) {
+        el.classList.add("is-previewing");
+        break;
+      }
+    }
+  }
+  previewRow(row) {
+    if (!row) return;
+    if (!this.isWidePreview()) {
+      new QuickPreviewModal(this.p, row).open();
+      return;
+    }
+    this.previewOpen = true;
+    this.previewPath = row.path;
+    this.previewPane.hidden = false;
+    this.hub?.classList.add("rs-preview-open");
+    this.previewBtn?.setAttribute("aria-pressed", "true");
+    this.markPreviewing(row.path);
+    this.previewPanel?.show(row);
+  }
+  closePreview() {
+    clearTimeout(this.previewTimer);
+    this.previewTimer = null;
+    this.previewOpen = false;
+    this.previewPath = "";
+    if (this.previewPane) this.previewPane.hidden = true;
+    this.hub?.classList.remove("rs-preview-open");
+    this.previewBtn?.setAttribute("aria-pressed", "false");
+    this.markPreviewing("");
+    this.previewPanel?.clear();
+  }
+  togglePreview() {
+    if (this.previewOpen) {
+      this.closePreview();
+      return;
+    }
+    const focused = this.results?.ownerDocument?.activeElement;
+    const focusedPath = focused && this.results.contains(focused)
+      ? focused.closest("[data-record-path]")?.dataset.recordPath
+      : "";
+    const targetRow = this.rowByPath(focusedPath) || this.lastRows?.[0] || null;
+    if (!targetRow) {
+      if (this.isWidePreview()) {
+        this.previewOpen = true;
+        this.previewPane.hidden = false;
+        this.hub?.classList.add("rs-preview-open");
+        this.previewBtn?.setAttribute("aria-pressed", "true");
+        this.previewPanel?.clear();
+        this.previewPane.createDiv({ cls: "rs-pv-empty", text: "미리볼 기록을 선택하세요." });
+      }
+      return;
+    }
+    this.previewRow(targetRow);
+  }
   navigate(e) {
     if(e.isComposing || e.keyCode===229 || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
     const fromSearch=e.target===this.query;
-    if(fromSearch ? e.key!=="ArrowDown" : !e.target.matches(".rs-open, tbody td:first-child button")) return;
+    if(!fromSearch && !e.target.matches(".rs-open, tbody td:first-child button")) return;
+    if(!fromSearch && (e.key===" " || e.code==="Space")) {
+      const line=e.target.closest("[data-record-path]");
+      const row=this.rowByPath(line?.dataset.recordPath);
+      if(row) {
+        e.preventDefault();
+        e.stopPropagation();
+        this.previewRow(row);
+      }
+      return;
+    }
+    if(fromSearch && e.key!=="ArrowDown") return;
     if(!["ArrowDown","ArrowUp","Home","End","Escape"].includes(e.key)) return;
     const items=Array.from(this.results.querySelectorAll(mainButtons));
     const index=items.indexOf(e.target);
@@ -256,6 +401,21 @@ class Library extends ItemView {
     e.stopPropagation();
     target.focus({preventScroll:true});
     target.scrollIntoView({block:"nearest",inline:"nearest"});
+    if(this.previewOpen && this.isWidePreview() && target!==this.query) {
+      const path=target.closest?.("[data-record-path]")?.dataset.recordPath;
+      const row=this.rowByPath(path);
+      if(row && path!==this.previewPath) {
+        clearTimeout(this.previewTimer);
+        this.previewPath=path;
+        this.markPreviewing(path);
+        this.previewTimer=setTimeout(()=>{
+          this.previewTimer=null;
+          if(this.previewOpen && this.isWidePreview() && this.previewPath===path) {
+            this.previewPanel?.show(row);
+          }
+        },60);
+      }
+    }
   }
   clearQuick(reset=true) {
     clearTimeout(this.quickTimer);
@@ -292,6 +452,10 @@ class Library extends ItemView {
     this.cancelQueryFrame();
     clearTimeout(this.captureBlurTimer);
     this.captureBlurTimer = null;
+    clearTimeout(this.previewTimer);
+    this.previewTimer = null;
+    this.previewPanel?.destroy();
+    this.previewPanel = null;
     const row=this.checkpoint();
     if(row && !this.quick.disabled) this.p.drafts.push({...row,draftAt:Date.now()});
     this.shelf.observer.disconnect();
@@ -542,6 +706,21 @@ class Library extends ItemView {
       results.querySelectorAll(mainButtons)[index]?.focus();
     },"더 보기").addClass("rs-more");
     if(offset || reset) results.scrollTop=offset;
+    if(this.previewOpen && this.previewPath && this.previewPanel && !this.previewPane.hidden) {
+      const updated=this.p.rowsByPath?.get(this.previewPath) || rows.find(r=>r.path===this.previewPath);
+      if(!updated) {
+        this.previewPath="";
+        this.previewPanel.clear();
+        this.previewPane.createDiv({cls:"rs-pv-empty",text:"미리볼 기록을 선택하세요."});
+      } else {
+        this.markPreviewing(this.previewPath);
+        const cur=this.previewPanel.currentRow;
+        if(cur && cur.path===updated.path && cur!==updated) {
+          const metaChanged=cur.starred!==updated.starred || cur.title!==updated.title || cur.updated!==updated.updated || cur.review!==updated.review;
+          if(!updated._partial || metaChanged) this.previewPanel.show(updated);
+        }
+      }
+    }
     this.last=state;
     if(previous && focused!==results.ownerDocument.activeElement)previous();
   }
@@ -657,22 +836,38 @@ class Library extends ItemView {
     if (facts.length) copy.createSpan({cls:"rs-facts",text:facts.join("  ·  ")});
     const values=(extras(rowFields)||[]).filter(([,value])=>value);
     if(values.length) copy.createSpan({cls:"rs-snippet",text:values.map(([k,v])=>k+" "+v).join(" · ")});
-    let snippet = rowSnippet(row);
-    if (!snippet && rowFields.moment) snippet = rowSnippet(row, "moment");
-    if (!snippet) {
-      for (const f of type.fields) {
-        if (f.hidden || f === status || (f.type !== "text" && f.type !== "long") || !rowFields[f.key]) continue;
-        snippet = rowSnippet(row, f.key);
-        if (snippet) break;
+    const chips=[];
+    for(const f of type.fields) {
+      if(chips.length>=3) break;
+      if(f.hidden || f===status) continue;
+      const rawVal=rowFields[f.key];
+      if(typeof rawVal!=="string" || !rawVal.trim()) continue;
+      if(f.type==="date" && (rawVal.trim()===title.trim() || rawVal.trim()===when)) continue;
+      const cleanVal=cleanSnippet(rawVal,"");
+      if(!cleanVal) continue;
+      const truncated=cleanVal.length>36 ? cleanVal.slice(0,35).trimEnd()+"…" : cleanVal;
+      chips.push([f.label,truncated]);
+    }
+    if(chips.length) {
+      const chipWrap=copy.createSpan("rs-card-fields");
+      for(const [k,v] of chips) {
+        const chip=chipWrap.createSpan("rs-card-field");
+        chip.createSpan({cls:"rs-card-field-k",text:k});
+        chip.createSpan({cls:"rs-card-field-v",text:v});
       }
     }
+    const snippet = rowSnippet(row);
     if (snippet) copy.createSpan({cls:"rs-snippet",text:snippet});
     const words=new Set(title.split(/\s+/));
     const tags=tagsList.map(x=>"#"+x).filter(tag=>!words.has(tag));
     if(tags.length) copy.createSpan({cls:"rs-tags",text:tags.join("  ")});
-    main.setAttribute("aria-description",[...meta.children,...copy.children].filter(node=>!node.matches(".rs-kind,strong")).map(node=>node.textContent).join(" · "));
+    main.setAttribute("aria-description",[...meta.children,...copy.children].filter(node=>!node.matches(".rs-kind,strong")).map(node=>{
+      if(node.matches(".rs-card-fields")) return [...node.children].map(c=>[...c.children].map(s=>s.textContent).join(" ")).join(" · ");
+      return node.textContent;
+    }).join(" · "));
     const side = strip(line,"rs-side");
     if (!this.filter.chronological && row.updated) side.createSpan({text:localDay(0,row.updated).slice(5),attr:{title:"수정일"}});
+    action(side,"eye","미리보기",()=>this.previewRow(row)).addClass("rs-secondary");
     action(side,"sliders-horizontal","빠른 모달 편집",()=>{
       const restore=this.returnTarget(main);
       p.edit(row).restoreFocus=restore;
@@ -751,4 +946,4 @@ class Library extends ItemView {
     show();
   }
 }
-module.exports = { VIEW, Library };
+module.exports = { VIEW, Library, cleanSnippet };

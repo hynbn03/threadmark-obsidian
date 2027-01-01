@@ -6,7 +6,7 @@ const {showConflict}=require("./recovery-dialog");
 const { details, NotePicker } = require("./details");
 const { common, attributesMessage, extras } = require("./context");
 const { contextOf, validContext, isTime } = require("./facets");
-const { syncBodyFields } = require("./doc-sync");
+const { SUMMARY_START, syncBodyFields } = require("./doc-sync");
 const { isDetail } = require("./specialties");
 const wellness=require("./wellness");
 const {clockField,readClock,clockError}=require("./clock");
@@ -365,10 +365,10 @@ class Edit extends Modal {
       const fields=Object.fromEntries(inputs);
       const preview=grid.createDiv({cls:"rs-full rs-live-metric",attr:{role:"status"}});
       const dose=wellness.isDose(type.id);
-      if(dose){
+      if(dose && fields.actual && typeof fields.actual.setClock === "function"){
         const now=action(grid,"clock","현재 시각 입력",()=>{
           const d=new Date();
-          fields.day.value=localDay(0,d);
+          if(fields.day) fields.day.value=localDay(0,d);
           fields.actual.setClock(d.toTimeString().slice(0,5));
           fields.actual.dispatchEvent(new Event("input",{bubbles:true}));
         },"현재 시각 입력");
@@ -377,10 +377,12 @@ class Edit extends Modal {
       grid.insertBefore(preview,boxes[0]?.box||null);
       const refresh=()=>{
         const f=Object.fromEntries(inputs.map(([k,el])=>[k,fieldValue(el)]));
-        let text=wellness.issue(type.id,f)||wellness.insight(type.id,f);
-        if(dose&&f.medicine.trim()&&f.actual&&p.rows.some(other=>other.path!==row.path&&
+        const safeFields={...f};
+        let text=wellness.issue(type.id,safeFields)||wellness.insight(type.id,safeFields);
+        const medicine=(f.medicine||"").trim();
+        if(dose&&medicine&&f.day&&f.actual&&p.rows.some(other=>other.path!==row.path&&
           wellness.isDose(other.type)&&wellness.taken(other.fields)&&other.fields.day===f.day&&
-          other.fields.actual===f.actual&&other.fields.medicine?.trim().toLowerCase()===f.medicine.trim().toLowerCase()))
+          other.fields.actual===f.actual&&other.fields.medicine?.trim().toLowerCase()===medicine.toLowerCase()))
           text="같은 제품과 시각의 실시 기록이 있습니다. 중복 여부를 확인하세요.";
         preview.hidden=!text;
         preview.setText(text);
@@ -429,14 +431,23 @@ class Edit extends Modal {
       }
     }
     const foot = footer(root);
+    this.reflect = type.writing
+      ? String(row.body || "").includes(SUMMARY_START)
+      : p.prefs.autoReflect !== false;
     const reflectBtn = action(foot, "file-check-2", "문서 본문에 양식 요약 자동 반영", async () => {
+      if (type.writing) {
+        this.reflect = !this.reflect;
+        reflectBtn.ariaPressed = String(this.reflect);
+        return;
+      }
       const next = !(p.prefs.autoReflect !== false);
       if (await p.updateFromControl({ autoReflect: next })) {
+        this.reflect = next;
         reflectBtn.ariaPressed = String(next);
       }
     }, "본문 반영");
     reflectBtn.addClass("rs-foot-reflect");
-    reflectBtn.ariaPressed = String(p.prefs.autoReflect !== false);
+    reflectBtn.ariaPressed = String(this.reflect);
     action(foot,"x","취소",() => { this.discard = true; this.close(); }, "취소");
     this.saveBtn = action(foot, "check", "저장", () => this.submit(), "저장");
     this.saveBtn.addClass("mod-cta");
@@ -562,7 +573,12 @@ class Edit extends Modal {
     }
     const issue=wellness.issue(next.type,next.fields);
     if(issue)return new Notice(issue);
-    if(this.p.prefs.autoReflect!==false) next.body=syncBodyFields(next.body,next,this.p.kind(next.type));
+    const shouldReflect = this.reflect !== undefined
+      ? this.reflect
+      : (this.p.kind(next.type).writing
+          ? String(next.body || "").includes(SUMMARY_START)
+          : this.p.prefs.autoReflect !== false);
+    if(shouldReflect) next.body=syncBodyFields(next.body,next,this.p.kind(next.type));
     this.contentEl.inert = this.saving = this.saveBtn.disabled = true;
     try {
       await this.p.write(next,true,()=>{

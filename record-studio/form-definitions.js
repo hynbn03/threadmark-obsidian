@@ -6,7 +6,7 @@ const field = type => (key, label, placeholder) => ({ key, label, type, placehol
 const text = field('text'), long = field('long');
 const date = (key, label) => ({ key, label, type: 'date' });
 const today = (key, label) => ({ ...date(key, label), default: 'today' });
-const number = (key, label) => ({ key, label, type: 'number' });
+const number = (key, label, placeholder) => (placeholder !== undefined ? { key, label, type: 'number', placeholder } : { key, label, type: 'number' });
 const url = (key, label) => ({ key, label, type: 'url' });
 const select = (key, label, options) => ({ key, label, type: 'select', options });
 const status = (label, options) => ({ ...select('status', label, options), default: options[0] });
@@ -235,7 +235,7 @@ const original = [
   define("reading", "독서 기록", "학습", "library", "#43845E", [
     text("author", "저자와 번역자", "지은이, 옮긴이"),
     select("status", "독서 상태", ["읽을 예정","읽는 중","잠시 중단","완독","재독"]),
-    number("page", "마지막으로 읽은 쪽"),
+    number("page", "마지막으로 읽은 쪽", "120"),
     long("quote", "기억할 문장", "인용문과 쪽수"),
     long("reflection", "감상과 질문", "읽기 전과 달라진 생각은 무엇인가요?"),
     date("finished", "완독일")
@@ -343,7 +343,7 @@ const original = [
   define("dataset", "데이터 정리", "집필·연구", "database", "#227F72", [
     text("location", "파일 위치와 버전", "경로, 파일명, 버전"),
     url("source", "데이터 출처"),
-    number("rows", "행 수"),
+    number("rows", "행 수", "1000"),
     long("schema", "변수 설명", "열 이름, 자료형, 단위, 코드값"),
     long("cleaning", "전처리 기록", "결측치, 중복, 이상치 처리 기준과 변경 내역"),
     select("stage", "처리 단계", ["수집","병합","정제","검증","분석 준비 완료"])
@@ -525,7 +525,7 @@ const original = [
   define("activity", "놀거리 리스트", "취향·생활", "ticket", "#BA4B7B", [
     text("venue", "장소와 일정", "공연장, 운영 기간, 소요 시간"),
     url("booking", "예매 링크"),
-    number("cost", "인당 비용(원)"),
+    number("cost", "인당 비용(원)", "20000"),
     date("planned", "예정일"),
     long("notes", "준비물과 후기", "동행인, 준비할 것, 기억에 남은 순간"),
     select("status", "진행 상태", ["관심","일정 조율","예약 완료","다녀옴","보류"])
@@ -626,8 +626,8 @@ const original = [
   }),
 
   define("recipe", "요리 레시피", "취향·생활", "chef-hat", "#BD7426", [
-    number("servings", "분량(인분)"),
-    number("minutes", "조리 시간(분)"),
+    number("servings", "분량(인분)", "2"),
+    number("minutes", "조리 시간(분)", "25"),
     long("ingredients", "재료와 계량", "주재료와 양념을 분량과 함께"),
     long("steps", "조리 순서", "손질부터 완성까지 불 세기와 시간을 적어 두세요."),
     long("changes", "다음에 바꿀 점", "간 조절, 대체 재료, 실패 원인"),
@@ -1020,7 +1020,7 @@ const extended = [
   define("home-inventory", "집안 물품 목록", "취향·생활", "archive", "#A16624", [
     text("item", "품목과 규격", "여름 이불, 퀸 사이즈"),
     text("location", "보관 위치", "안방 붙박이장 왼쪽 위 두 번째 상자"),
-    number("quantity", "보유 수량"),
+    number("quantity", "보유 수량", "3"),
     text("condition", "상태와 구성품", "파우치 포함, 지퍼 손잡이 분실"),
     today("checked", "수량 확인일")
   ], {
@@ -1119,7 +1119,7 @@ function dose(injection) {
 }
 extended.push(
   define("workout","운동 기록","운동","dumbbell","#218772",[
-    text("exercise","운동 종목","한 동작 또는 활동"),number("minutes","운동 시간(분)"),today("day","운동일"),
+    text("exercise","운동 종목","한 동작 또는 활동"),number("minutes","운동 시간(분)","45"),today("day","운동일"),
     number("sets","세트 수"),number("reps","세트당 반복"),number("kg","중량(kg)")
   ],{
     deep:[detail("split","세트별 변화","무게·횟수가 다르면 따로 기록"),count("rest","휴식(초)"),detail("effort","체감 강도","세트 전후 느낌")],
@@ -1129,7 +1129,7 @@ extended.push(
     workflow:["운동량 확인","exercise day minutes sets reps kg detail-split expert-form","세트마다 같은 무게와 횟수였나요?","routine exercise:habit expert-next:note"]
   }),
   define("running","러닝 기록","운동","footprints","#16857C",[
-    number("km","거리(km)"),number("minutes","이동 시간(분)"),number("seconds","추가 초"),
+    number("km","거리(km)","5.2"),number("minutes","이동 시간(분)","30"),number("seconds","추가 초","0~59"),
     today("day","러닝 날짜"),text("course","코스","장소 또는 코스 이름"),number("ascent","누적 상승(m)")
   ],{
     deep:[count("pulse","평균 심박수(bpm)"),count("cadence","평균 케이던스(spm)"),note("laps","구간 기록","구간별 거리와 시간")],
@@ -1163,7 +1163,7 @@ extended.push(
     workflow:["식사 대조","day slot food kcal protein detail-fiber detail-sodium expert-basis","한 끼 섭취량과 포장 전체 분량을 구분했나요?","recipe food:ingredients"]
   }),
   define("routine","생활 관리","자기계발","list-checks","#44869D",[
-    text("habit","관리 항목","스트레칭, 정리, 휴식"),today("day","관리일"),number("minutes","관리 시간(분)"),
+    text("habit","관리 항목","스트레칭, 정리, 휴식"),today("day","관리일"),number("minutes","관리 시간(분)","20"),
     select("state","실행 상태",["실행 완료","일부 실행","건너뜀"]),long("note","관리 메모","실행한 내용")
   ],{
     deep:[detail("cue","시작 신호","언제, 어디서"),detail("barrier","방해 요인","실행이 어려웠던 이유"),detail("small","최소 행동","바쁜 날에도 가능한 한 단계")],
@@ -1183,7 +1183,7 @@ extended.push(
     workflow:["목표 진척률","skill criterion due current target detail-next expert-test","같은 단위와 조건으로 측정했나요?","skill-session skill:skill detail-next:drill criterion:detail-standard"]
   }),
   define("skill-session","집중 연습","자기계발","brain","#626BAA",[
-    text("skill","역량","연결할 성장 목표와 같은 이름"),text("drill","연습 과제","오늘의 한 과제"),number("minutes","집중 시간(분)"),
+    text("skill","역량","연결할 성장 목표와 같은 이름"),text("drill","연습 과제","오늘의 한 과제"),number("minutes","집중 시간(분)","45"),
     today("day","연습일"),number("tries","시도 수"),number("hits","성공 수")
   ],{
     deep:[detail("standard","성공 기준","판정 조건"),note("feedback","교정 피드백","실패 원인과 교정한 부분"),date("detail-retry","재시도 날짜")],
@@ -1195,7 +1195,7 @@ extended.push(
 );
 
 extended.push(define("body-composition","체성분 측정","건강","scale","#167F83",[
-  today("day","측정일"),number("weight","체중(kg)"),number("fatpct","체지방률(%)"),
+  today("day","측정일"),number("weight","체중(kg)","68.5"),number("fatpct","체지방률(%)","18.5"),
   number("muscle","골격근량(kg)"),number("waist","허리둘레(cm)"),text("device","측정 기기","기기 이름 또는 측정 장소")
 ],{
   deep:[count("fat","체지방량(kg)"),count("water","체수분량(L)"),detail("conditions","측정 조건","시각, 식사 전후, 복장")],

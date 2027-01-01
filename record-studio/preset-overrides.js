@@ -111,7 +111,7 @@ function field(input, at) {
     }
   }
   if (input.tier !== undefined) {
-    if (!['deep', 'expert'].includes(input.tier)) fail(at, '알 수 없는 표시 단계입니다.');
+    if (!['core', 'more', 'deep', 'expert'].includes(input.tier)) fail(at, '알 수 없는 표시 단계입니다.');
     result.tier = input.tier;
   }
   if (input.hidden !== undefined) result.hidden = boolean(input.hidden, `${at} 숨김`);

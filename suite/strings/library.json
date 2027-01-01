@@ -805,5 +805,16 @@
   "자료 수집": "Collected item",
   "출처": "Source",
   "질문": "Question",
-  "숨김": "Hidden"
+  "숨김": "Hidden",
+  "링크 열기": "Open link",
+  "현재 시각": "Current time",
+  "원문을 찾을 수 없습니다.": "Original not found.",
+  "편집기에서 열기": "Open in editor",
+  "빠른 편집": "Quick edit",
+  "작성된 본문이 없습니다.": "No body text yet.",
+  "본문 불러오는 중...": "Loading body…",
+  "본문을 불러오지 못했습니다.": "Couldn’t load body.",
+  "미리보기": "Preview",
+  "미리볼 기록을 선택하세요.": "Select a record to preview.",
+  "저장됨": "Saved"
 }

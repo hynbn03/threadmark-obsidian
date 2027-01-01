@@ -21,7 +21,7 @@ function layout(type,overrides={}) {
   let basic=0;
   for(const f of type.fields) {
     if(f.hidden) continue;
-    const base=f.tier || (basic++<3?"core":"more");
+    const base=Object.hasOwn(groups,f.tier) ? f.tier : (basic++<3?"core":"more");
     const section=Object.hasOwn(groups,overrides[f.key]) ? overrides[f.key] : base;
     groups[section].push(f);
   }

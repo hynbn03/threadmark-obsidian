@@ -2,9 +2,11 @@ const { Notice, setIcon } = require("obsidian");
 const { action, badge, field, strip } = require("./ui");
 const { layout, sectionNames } = require("./depth");
 const { isDetail } = require("./specialties");
-const { tags } = require("./model");
-const { syncBodyFields } = require("./doc-sync");
+const { tags, presetFields, localDay } = require("./model");
+const { syncBodyFields, SUMMARY_START } = require("./doc-sync");
 const { validPath, extraHeader } = require("./store");
+const wellness = require("./wellness");
+const { clockField, readClock } = require("./clock");
 
 const HOST_CLS = "rs-doc-host";
 const ACTIVE_CLS = "rs-doc-active";
@@ -12,7 +14,29 @@ const NO_EXTRA_CLS = "rs-doc-no-extra";
 const BODY_SKIP_KEYS = new Set(["poem", "draft"]);
 
 function readFieldValue(el) {
-  return typeof el.readClock === "function" ? el.readClock() : el.value;
+  return el.parentElement?.classList?.contains("rs-clock") ? readClock(el.value) : el.value;
+}
+
+function typeSig(type, layouts) {
+  if (!type) return "";
+  return JSON.stringify([type.name, type.color, type.icon, type.fields, layouts || null]);
+}
+
+function runLeafCleanups(entry) {
+  if (!entry) return;
+  if (entry.hosts) {
+    for (const host of entry.hosts) {
+      for (const panel of host.querySelectorAll(".dpc-time-panel")) {
+        try { if (panel.matches(":popover-open")) panel.hidePopover(); } catch {}
+      }
+    }
+  }
+  if (entry.cleanups) {
+    while (entry.cleanups.length) {
+      const fn = entry.cleanups.pop();
+      try { fn(); } catch {}
+    }
+  }
 }
 
 class DocSheetController {
@@ -86,9 +110,14 @@ class DocSheetController {
 
   clearLeaf(leaf) {
     const el = leaf?.view?.contentEl;
-    if (!el) return;
+    runLeafCleanups(this.leaves.get(leaf));
+    if (!el) {
+      this.leaves.delete(leaf);
+      return;
+    }
     el.removeClass(ACTIVE_CLS);
     el.removeClass(NO_EXTRA_CLS);
+    el.style.removeProperty("--rs-doc-ink");
     for (const node of el.querySelectorAll("." + HOST_CLS)) node.remove();
     this.leaves.delete(leaf);
   }
@@ -130,8 +159,10 @@ class DocSheetController {
     const prev = this.leaves.get(leaf);
     const activeEl = view.contentEl.ownerDocument?.activeElement;
     const indexed = this.p.rowsByPath?.get(file.path);
-    const needsRender = row => !prev || prev.path !== row.path || prev.raw !== row.raw || !prev.hosts.every(h => h.isConnected);
+    const curTypeSig = row => typeSig(this.p.kind(row.type), this.p.prefs.layouts?.[row.type]);
+    const needsRender = row => !prev || prev.path !== row.path || prev.raw !== row.raw || prev.typeSig !== curTypeSig(row) || !prev.hosts.every(h => h.isConnected);
     const isFocusedInCard = row => prev && prev.path === row.path && activeEl && prev.hosts.some(h => h.contains(activeEl));
+    const sigChanged = indexed && prev && prev.path === indexed.path && prev.typeSig !== curTypeSig(indexed);
 
     if (indexed && needsRender(indexed) && !isFocusedInCard(indexed)) {
       this.renderLeaf(leaf, view, file, indexed, !prev || prev.path !== indexed.path);
@@ -139,7 +170,7 @@ class DocSheetController {
 
     const indexedTime = indexed?.updated ? Date.parse(indexed.updated) : 0;
     const staleIndexed = indexed && file.stat?.mtime && (!indexedTime || file.stat.mtime > indexedTime);
-    if (indexed && !staleIndexed) return;
+    if (indexed && !staleIndexed && !sigChanged) return;
 
     let row;
     try {
@@ -154,7 +185,7 @@ class DocSheetController {
     }
     const cur = this.leaves.get(leaf);
     const curActive = view.contentEl.ownerDocument?.activeElement;
-    if (cur && cur.path === row.path && cur.raw === row.raw && cur.hosts.every(h => h.isConnected)) {
+    if (cur && cur.path === row.path && cur.raw === row.raw && cur.typeSig === curTypeSig(row) && cur.hosts.every(h => h.isConnected)) {
       return;
     }
     if (cur && cur.path === row.path && curActive && cur.hosts.some(h => h.contains(curActive))) {
@@ -166,12 +197,16 @@ class DocSheetController {
   renderLeaf(leaf, view, file, row, animate = false) {
     const { p } = this;
     const root = view.contentEl;
+    runLeafCleanups(this.leaves.get(leaf));
+    const type = p.kind(row.type);
+    const sig = typeSig(type, p.prefs.layouts?.[row.type]);
     root.addClass(ACTIVE_CLS);
     root.toggleClass(NO_EXTRA_CLS, !(row[extraHeader]?.length));
+    root.style.setProperty("--rs-doc-ink", type.color || "#36ac97");
     for (const old of root.querySelectorAll("." + HOST_CLS)) old.remove();
-    const type = p.kind(row.type);
     const hosts = [];
     const syncers = [];
+    const cleanups = [];
     const targets = this.mountTargets(view);
     const isCollapsed = this.collapsed.has(row.path);
 
@@ -182,13 +217,13 @@ class DocSheetController {
       if (meta) meta.after(host);
       else container.prepend(host);
       hosts.push(host);
-      syncers.push(this.buildCard(host, leaf, view, file, row, type, isCollapsed, syncers, animate));
+      syncers.push(this.buildCard(host, leaf, view, file, row, type, isCollapsed, syncers, cleanups, animate));
     }
 
-    this.leaves.set(leaf, { path: row.path, raw: row.raw, hosts, syncers });
+    this.leaves.set(leaf, { path: row.path, raw: row.raw, typeSig: sig, hosts, syncers, cleanups });
   }
 
-  buildCard(host, leaf, view, file, initialRow, type, isCollapsed, siblingSyncers, animate = false) {
+  buildCard(host, leaf, view, file, initialRow, type, isCollapsed, siblingSyncers, cleanups, animate = false) {
     const { p } = this;
     let currentRow = initialRow;
     let dirty = false;
@@ -245,12 +280,24 @@ class DocSheetController {
     const status = top.createSpan({ cls: "rs-doc-status", attr: { role: "status" } });
 
     const tools = strip(top, "rs-doc-actions");
-    const reflectOn = p.prefs.autoReflect !== false;
+    const isWriting = Boolean(type.writing);
+    let reflectOn = isWriting
+      ? Boolean(typeof currentRow.body === "string" && currentRow.body.includes(SUMMARY_START))
+      : p.prefs.autoReflect !== false;
     const reflectBtn = action(tools, "file-check-2", "문서 본문에 양식 요약 자동 반영", async () => {
+      if (isWriting) {
+        reflectOn = !reflectOn;
+        reflectBtn.ariaPressed = String(reflectOn);
+        if (reflectOn) await persist({});
+        return;
+      }
       const next = !(p.prefs.autoReflect !== false);
-      await p.updateFromControl({ autoReflect: next });
-      reflectBtn.ariaPressed = String(next);
-      if (next) await persist({});
+      const ok = await p.updateFromControl({ autoReflect: next });
+      if (ok !== false) {
+        reflectOn = next;
+        reflectBtn.ariaPressed = String(next);
+        if (next) await persist({});
+      }
     }, "본문 반영");
     reflectBtn.ariaPressed = String(reflectOn);
 
@@ -280,8 +327,26 @@ class DocSheetController {
     const bodyWrap = card.createDiv("rs-doc-content");
     const groups = layout(type, p.prefs.layouts?.[type.id]);
     const names = sectionNames(type, groups);
+    const presets = presetFields(type);
     const inputs = [];
     const detailKeys = new Set(type.fields.filter(isDetail).map(f => f.key));
+    const isWellness = wellness.forms.includes(type.id);
+    const isDose = wellness.isDose(type.id);
+    const clockHost = p.app?.keymap ? {
+      app: p.app,
+      scope: leaf?.view?.scope || p.app.scope,
+      modalEl: card,
+      register(fn) { if (typeof fn === "function") cleanups.push(fn); },
+      registerDomEvent(target, evt, handler, options) {
+        target.addEventListener(evt, handler, options);
+        cleanups.push(() => target.removeEventListener(evt, handler, options));
+      }
+    } : null;
+
+    const initialFields = currentRow.fields || {};
+    const visibleCore = (groups.core || []).filter(def => !(type.writing && BODY_SKIP_KEYS.has(def.key) && !initialFields[def.key]));
+    if (!groups.core?.length) card.addClass("rs-doc-compact");
+    if (visibleCore.filter(def => def.type === "long").length >= 2) card.addClass("rs-doc-dense-ta");
 
     const renderGroup = (parent, defs) => {
       const grid = parent.createDiv("rs-doc-grid");
@@ -294,12 +359,16 @@ class DocSheetController {
       };
       for (let i = 0; i < visible.length; i++) {
         const def = visible[i];
-        const el = field(grid, def, rowFields[def.key]);
+        const useClock = isDose && (def.key === "actual" || def.key === "scheduled");
+        const el = useClock
+          ? clockField(grid, def.label, rowFields[def.key], clockHost)
+          : field(grid, def, rowFields[def.key]);
+        const fieldWrap = useClock ? el.parentElement.parentElement : el.parentElement;
         if (def.type === "long") {
           flushRun();
-          el.parentElement.addClass("rs-doc-span");
+          fieldWrap.addClass("rs-doc-span");
         } else {
-          run.push(el.parentElement);
+          run.push(fieldWrap);
         }
         if (def.type === "date") {
           const syncEmpty = () => el.classList.toggle("rs-date-empty", !el.value);
@@ -315,8 +384,28 @@ class DocSheetController {
 
     if (groups.core?.length) renderGroup(bodyWrap, groups.core);
 
+    const wellnessAnchor = bodyWrap.createDiv("rs-doc-wellness-anchor");
+    let metricEl = null;
+    if (isWellness) {
+      metricEl = wellnessAnchor.createDiv({ cls: "rs-doc-metric", attr: { role: "status" } });
+      metricEl.hidden = true;
+    }
+
+    const metaRow = bodyWrap.createDiv("rs-doc-meta");
+    const tagInput = field(metaRow, { label: "태그", placeholder: "쉼표 또는 공백으로 구분" }, (currentRow.tags || []).join(", "));
+    const reviewInput = field(metaRow, { label: "다시 볼 날짜", type: "date" }, currentRow.review || "");
+    const syncReviewEmpty = () => reviewInput.classList.toggle("rs-date-empty", !reviewInput.value);
+    syncReviewEmpty();
+    reviewInput.addEventListener("input", syncReviewEmpty);
+    reviewInput.addEventListener("change", syncReviewEmpty);
+
     const extraSections = Object.entries(groups).filter(([sec, defs]) => sec !== "core" && defs.length);
-    const hasExtraValue = extraSections.some(([, defs]) => defs.some(d => currentRow.fields?.[d.key]));
+    const hasExtraValue = extraSections.some(([, defs]) =>
+      defs.some(d => {
+        const val = currentRow.fields?.[d.key];
+        return Boolean(val) && val !== (presets[d.key] || "");
+      })
+    );
     let moreHint = null;
     const extraDefs = extraSections.flatMap(([, defs]) => defs);
     const updateMoreHint = () => {
@@ -350,13 +439,50 @@ class DocSheetController {
       updateMoreHint();
     }
 
-    const metaRow = bodyWrap.createDiv("rs-doc-meta");
-    const tagInput = field(metaRow, { label: "태그", placeholder: "쉼표 또는 공백으로 구분" }, (currentRow.tags || []).join(", "));
-    const reviewInput = field(metaRow, { label: "다시 볼 날짜", type: "date" }, currentRow.review || "");
-    const syncReviewEmpty = () => reviewInput.classList.toggle("rs-date-empty", !reviewInput.value);
-    syncReviewEmpty();
-    reviewInput.addEventListener("input", syncReviewEmpty);
-    reviewInput.addEventListener("change", syncReviewEmpty);
+    const inputMap = Object.fromEntries(inputs);
+    if (isDose && inputMap.actual) {
+      const nowBtn = action(wellnessAnchor, "clock", "현재 시각", () => {
+        const d = new Date();
+        if (inputMap.day) {
+          inputMap.day.value = localDay(0, d);
+          inputMap.day.classList.toggle("rs-date-empty", !inputMap.day.value);
+        }
+        const hhmm = d.toTimeString().slice(0, 5);
+        if (typeof inputMap.actual.setClock === "function") inputMap.actual.setClock(hhmm);
+        else inputMap.actual.value = hhmm;
+        inputMap.actual.removeAttribute("aria-invalid");
+        inputMap.actual.dispatchEvent(new Event("input", { bubbles: true }));
+        dirty = true;
+        void persist({});
+      }, "현재 시각");
+      nowBtn.addClass("rs-doc-clock-now");
+      if (metricEl) wellnessAnchor.insertBefore(nowBtn, metricEl);
+    }
+    if (!wellnessAnchor.childElementCount) wellnessAnchor.remove();
+
+    const updateMetric = () => {
+      if (!metricEl) return;
+      const f = Object.fromEntries(inputs.map(([k, el]) => [k, readFieldValue(el)]));
+      const issueText = wellness.issue(type.id, f);
+      let text = issueText || wellness.insight(type.id, f);
+      let isIssue = Boolean(issueText);
+      const med = (f.medicine || "").trim().toLowerCase();
+      if (isDose && med && f.day && f.actual && Array.isArray(p.rows) && p.rows.some(other =>
+        other.path !== currentRow.path &&
+        wellness.isDose(other.type) &&
+        wellness.taken(other.fields) &&
+        other.fields.day === f.day &&
+        other.fields.actual === f.actual &&
+        (other.fields.medicine || "").trim().toLowerCase() === med
+      )) {
+        text = "같은 제품과 시각의 실시 기록이 있습니다. 중복 여부를 확인하세요.";
+        isIssue = true;
+      }
+      metricEl.hidden = !text;
+      metricEl.textContent = text;
+      metricEl.toggleClass("rs-doc-metric-issue", isIssue);
+    };
+    updateMetric();
 
     const focusEditor = () => {
       if (typeof view?.editor?.focus === "function") view.editor.focus();
@@ -366,16 +492,31 @@ class DocSheetController {
       currentRow = saved;
       dirty = false;
       star.ariaPressed = String(saved.starred);
-      reflectBtn.ariaPressed = String(p.prefs.autoReflect !== false);
+      if (isWriting) {
+        if (typeof saved.body === "string" && saved.body.includes(SUMMARY_START)) reflectOn = true;
+        reflectBtn.ariaPressed = String(reflectOn);
+      } else {
+        reflectOn = p.prefs.autoReflect !== false;
+        reflectBtn.ariaPressed = String(reflectOn);
+      }
       for (const [key, el] of inputs) {
         const val = saved.fields[key] || "";
-        if (el.value !== val) el.value = val;
+        if (typeof el.setClock === "function") {
+          if (readFieldValue(el) !== val) el.setClock(val);
+        } else if (el.value !== val) {
+          el.value = val;
+        }
+        if (el.tagName === "SELECT") el.classList.toggle("rs-select-empty", !el.value);
+        if (el.type === "date") el.classList.toggle("rs-date-empty", !el.value);
+        const urlBtn = el.parentElement?.querySelector?.(".rs-url-open");
+        if (urlBtn) urlBtn.disabled = !/^https?:\/\//i.test((el.value || "").trim());
       }
       const nextTags = saved.tags.join(", ");
       if (tagInput.value !== nextTags) tagInput.value = nextTags;
       if (reviewInput.value !== (saved.review || "")) reviewInput.value = saved.review || "";
       syncReviewEmpty();
       updateMoreHint();
+      updateMetric();
     };
 
     const collectDraft = (patch = {}) => {
@@ -394,7 +535,10 @@ class DocSheetController {
         tags: tags(tagInput.value),
         review: reviewInput.value
       };
-      if (p.prefs.autoReflect !== false) {
+      const shouldReflect = nextForm.writing
+        ? (isWriting ? reflectOn : Boolean(typeof nextRow.body === "string" && nextRow.body.includes(SUMMARY_START)))
+        : (p.prefs.autoReflect !== false);
+      if (shouldReflect) {
         nextRow.body = syncBodyFields(nextRow.body, nextRow, nextForm);
       }
       return nextRow;
@@ -423,7 +567,8 @@ class DocSheetController {
           currentRow = saved;
           dirty = false;
           this.recentSaves.set(path, Date.now() + 350);
-          if (status.isConnected) status.textContent = "문서에 반영됨";
+          const savedMsg = isWriting && !reflectOn ? "저장됨" : "문서에 반영됨";
+          if (status.isConnected) status.textContent = savedMsg;
           const entry = this.leaves.get(leaf);
           if (entry) entry.raw = saved.raw;
           for (const syncSibling of siblingSyncers) {
@@ -434,7 +579,7 @@ class DocSheetController {
             this.renderLeaf(leaf, view, file, saved);
             return;
           }
-          setTimeout(() => { if (status.isConnected && status.textContent === "문서에 반영됨") status.textContent = ""; }, 2200);
+          setTimeout(() => { if (status.isConnected && status.textContent === savedMsg) status.textContent = ""; }, 2200);
         } catch (e) {
           if (status.isConnected) status.textContent = "";
           new Notice(e.message);
@@ -457,8 +602,8 @@ class DocSheetController {
       }, 650));
     };
 
-    bodyWrap.addEventListener("input", () => { updateMoreHint(); schedule(); });
-    bodyWrap.addEventListener("change", () => { updateMoreHint(); dirty = true; void persist({}); });
+    bodyWrap.addEventListener("input", () => { updateMoreHint(); updateMetric(); schedule(); });
+    bodyWrap.addEventListener("change", () => { updateMoreHint(); updateMetric(); dirty = true; void persist({}); });
     card.addEventListener("focusout", e => {
       if (dirty && (!e.relatedTarget || !card.contains(e.relatedTarget))) {
         void persist({});

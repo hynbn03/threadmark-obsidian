@@ -206,9 +206,186 @@
   outline: none;
 }
 
+.rs-doc-card.rs-doc-compact {
+  padding: 9px 14px 10px;
+}
+
+.rs-doc-card.rs-doc-compact .rs-doc-content {
+  margin-top: 8px;
+  padding-top: 8px;
+  gap: 8px;
+}
+
+.rs-doc-card.rs-doc-compact .rs-doc-meta {
+  padding-top: 0;
+  border-top: 0;
+}
+
 .rs-doc-card .rs-field textarea {
   min-height: 58px;
   resize: vertical;
+}
+
+.rs-doc-card.rs-doc-dense-ta .rs-doc-grid textarea {
+  min-height: 40px;
+  max-height: 112px;
+}
+
+:is(.rs-doc-card, .rs-dialog) select:not(:disabled) {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 26px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23949ba8' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 8px center;
+  background-size: 12px 12px;
+}
+
+body.theme-light :is(.rs-doc-card, .rs-dialog) select:not(:disabled) {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%235c6370' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+}
+
+.rs-select-empty {
+  color: var(--rs-dim) !important;
+}
+
+.rs-field.rs-field-url,
+.rs-doc-card .rs-field.rs-field-url,
+.rs-dialog .rs-field.rs-field-url {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  column-gap: 6px;
+  row-gap: 4px;
+}
+
+.rs-field.rs-field-url > span {
+  grid-column: 1 / -1;
+}
+
+.rs-field.rs-field-url > input {
+  grid-column: 1;
+}
+
+.rs-field.rs-field-url > .rs-url-open {
+  grid-column: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 34px;
+  width: 34px;
+  padding: 0;
+  border-radius: 7px;
+  border: 1px solid var(--rs-rule);
+  background: color-mix(in srgb, var(--background-primary) 72%, transparent);
+  color: var(--rs-dim);
+  cursor: pointer;
+  box-shadow: none;
+  flex: none;
+  transition: border-color 120ms ease, background 120ms ease, color 120ms ease, opacity 120ms ease;
+}
+
+.rs-field.rs-field-url > .rs-url-open > span {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.rs-field.rs-field-url > .rs-url-open svg {
+  width: 14px;
+  height: 14px;
+}
+
+.rs-field.rs-field-url > .rs-url-open:enabled:hover {
+  border-color: var(--ink, var(--interactive-accent));
+  background: var(--background-primary);
+  color: var(--text-normal);
+}
+
+.rs-field.rs-field-url > .rs-url-open:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.rs-doc-card .rs-clock {
+  display: flex;
+  width: 100%;
+  box-sizing: border-box;
+  height: 34px;
+  background: color-mix(in srgb, var(--background-primary) 72%, transparent);
+  border: 1px solid transparent;
+  border-radius: 7px;
+  padding: 0 3px 0 0;
+  font-variant-numeric: tabular-nums;
+  transition: border-color 120ms ease, background 120ms ease;
+}
+
+.rs-doc-card .rs-clock:hover {
+  border-color: var(--rs-rule);
+  background: var(--background-primary);
+}
+
+.rs-doc-card .rs-clock:focus-within {
+  border-color: var(--ink, var(--interactive-accent));
+  background: var(--background-primary);
+}
+
+.rs-doc-card .rs-clock > input[type="text"] {
+  width: 0;
+  flex: 1 1 auto;
+  min-height: 0;
+  height: 100%;
+  padding: 0 0 0 9px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  font-weight: 500;
+  text-align: left;
+}
+
+.rs-doc-card .rs-clock > button.clickable-icon {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  color: var(--text-muted);
+  height: 26px;
+  width: 26px;
+  padding: 4px;
+  flex: none;
+}
+
+.rs-doc-wellness-anchor {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.rs-doc-metric {
+  flex: 1 1 220px;
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-normal);
+  border-inline-start: 2px solid var(--ink, var(--interactive-accent));
+  padding: 2px 0 2px 10px;
+  overflow-wrap: anywhere;
+}
+
+.rs-doc-metric.rs-doc-metric-issue {
+  border-inline-start-color: var(--text-warning);
+  color: var(--text-warning);
+}
+
+.rs-doc-clock-now {
+  height: 28px;
+  font-size: 12px;
+  padding-inline: 9px;
+  border: 1px solid color-mix(in srgb, var(--ink, var(--rs-rule)) 28%, transparent);
+  background: color-mix(in srgb, var(--ink, var(--background-primary)) 10%, transparent);
+  color: var(--text-normal);
+  border-radius: 7px;
 }
 
 .rs-doc-meta {
@@ -271,10 +448,12 @@
 
 .rs-doc-sub-title {
   font-size: 11px;
-  font-weight: 620;
-  letter-spacing: 0.02em;
-  color: var(--rs-dim);
-  margin-bottom: 6px;
+  font-weight: 680;
+  letter-spacing: 0.03em;
+  color: var(--ink, var(--text-accent));
+  border-bottom: 1px solid color-mix(in srgb, var(--ink, var(--rs-rule)) 24%, transparent);
+  padding-bottom: 3px;
+  margin: 12px 0 7px;
 }
 
 .rs-doc-tip {
@@ -437,11 +616,15 @@
   line-height: 1.75;
 }
 
-.rs-doc-active .callout[data-callout="summary"] {
+.rs-doc-active :is(.markdown-source-view, .markdown-reading-view) .callout[data-callout="summary"] {
   border-radius: 10px;
-  border: 1px solid color-mix(in srgb, var(--text-normal) 10%, transparent);
-  background: color-mix(in srgb, var(--background-secondary) 70%, transparent);
+  border: 1px solid color-mix(in srgb, var(--rs-doc-ink, var(--text-normal)) 26%, transparent);
+  background: color-mix(in srgb, var(--rs-doc-ink, var(--background-secondary)) 8%, var(--background-primary));
   margin-block: 8px 18px;
+}
+
+.rs-doc-active :is(.markdown-source-view, .markdown-reading-view) .callout[data-callout="summary"] > .callout-title {
+  color: var(--rs-doc-ink, var(--text-accent));
 }
 
 @keyframes rs-doc-in {
@@ -456,13 +639,13 @@
   }
 }
 
-body[data-rs-motion="off"] :is(.rs-doc-card, .rs-doc-status, .rs-doc-kind, .rs-doc-folder, .rs-edit-kind, .rs-edit-folder, .rs-edit-card, .rs-doc-card .rs-field :is(input, select, textarea), .rs-doc-more > summary::before) {
+body[data-rs-motion="off"] :is(.rs-doc-card, .rs-doc-status, .rs-doc-kind, .rs-doc-folder, .rs-edit-kind, .rs-edit-folder, .rs-edit-card, .rs-doc-card .rs-field :is(input, select, textarea), .rs-doc-card .rs-clock, .rs-field.rs-field-url > .rs-url-open, .rs-doc-more > summary::before) {
   animation: none !important;
   transition: none !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  :is(.rs-doc-card, .rs-doc-status, .rs-doc-kind, .rs-doc-folder, .rs-edit-kind, .rs-edit-folder, .rs-edit-card, .rs-doc-card .rs-field :is(input, select, textarea), .rs-doc-more > summary::before) {
+  :is(.rs-doc-card, .rs-doc-status, .rs-doc-kind, .rs-doc-folder, .rs-edit-kind, .rs-edit-folder, .rs-edit-card, .rs-doc-card .rs-field :is(input, select, textarea), .rs-doc-card .rs-clock, .rs-field.rs-field-url > .rs-url-open, .rs-doc-more > summary::before) {
     animation: none !important;
     transition: none !important;
   }
