@@ -178,7 +178,9 @@ class Library extends ItemView {
     const hub = root.createDiv("rs-hub");
     this.hub = hub;
     const header = strip(hub,"rs-header");
-    header.createEl("h2",{text:"기록실"});
+    const headerTitle = strip(header, "rs-header-title");
+    headerTitle.createEl("h2",{text:"기록실"});
+    this.headerCount = headerTitle.createSpan({ cls: "rs-header-count", attr: { role: "status" } });
     const openResume = () => p.drafts.length>1 ? p.recoveryDialog() : p.resume();
     const openPlanner = () => {
       const date=dayOf(p,this.filter);
@@ -264,7 +266,6 @@ class Library extends ItemView {
     this.recent = strip(captureWrap,"rs-recent");
     this.bookmarks = strip(hub,"rs-recent rs-bookmarks");
     this.shelf=new Shelf(this,strip(hub,"rs-tabs"),actions);
-    this.browse=new Browse(this,hub);
     const bar = strip(hub,"rs-filter");
     const searchBox = strip(bar,"rs-search");
     setIcon(searchBox.createSpan(),"search");
@@ -288,7 +289,10 @@ class Library extends ItemView {
     this.mode = action(bar,"table-2","표 보기",()=>{this.table=!this.table;this.draw();revealList(this.results);});
     this.previewBtn = action(bar,"panel-right","미리보기",()=>this.togglePreview(),"미리보기");
     this.previewBtn.ariaPressed = "false";
+    this.usedForms = strip(hub, "rs-used-forms");
     this.extra = strip(hub,"rs-extra");
+    this.browse=new Browse(this,hub);
+    if (this.browse.bar) this.extra.prepend(this.browse.bar);
     this.collection = select(this.extra,"태그 모음",[],"",collection=>this.change({collection}));
     this.property = select(this.extra,"항목 조건",[],"",property=>this.change({property,value:""}));
     this.value = select(this.extra,"항목 값",[],"",value=>this.change({value}));
@@ -617,17 +621,53 @@ class Library extends ItemView {
       this.resume.ariaLabel = this.resume.title = (p.drafts.length>1?"복구함":"초안 이어 쓰기")+" · "+p.drafts.length+"개";
     }
     if (this.planner) this.planner.dataset.connected=String(!!active(p));
-    if (this.catalog !== p.types) {
+    const typeCounts = p.typeCounts?.() || new Map();
+    const usedTypes = p.types
+      .filter(t => (typeCounts.get(t.id) || 0) > 0)
+      .sort((a, b) => (typeCounts.get(b.id) || 0) - (typeCounts.get(a.id) || 0) || a.name.localeCompare(b.name));
+    if (this.catalog !== p.types || this.catalogRows !== p.rows || this.catalogType !== filter.type) {
       this.catalog = p.types;
+      this.catalogRows = p.rows;
+      this.catalogType = filter.type;
       this.types.empty();
-      this.types.createEl("option",{text:"모든 양식",value:""});
-      const groups = new Map();
-      for (const t of p.types) {
-        if (!groups.has(t.group)) groups.set(t.group,this.types.createEl("optgroup",{attr:{label:t.group}}));
-        groups.get(t.group).createEl("option",{text:t.name,value:t.id});
+      this.types.createEl("option", { text: `모든 양식 (${p.rows.length})`, value: "" });
+      for (const t of usedTypes) {
+        const n = typeCounts.get(t.id) || 0;
+        this.types.createEl("option", { text: `${t.name} (${n})`, value: t.id });
+      }
+      if (filter.type && !usedTypes.some(t => t.id === filter.type)) {
+        const sel = p.kind(filter.type);
+        this.types.createEl("option", { text: `${sel.name} (0)`, value: sel.id });
+      }
+      if (this.usedForms) {
+        this.usedForms.empty();
+        this.usedForms.hidden = !usedTypes.length;
+        if (usedTypes.length) {
+          const allBtn = this.usedForms.createEl("button", {
+            cls: "rs-used-pill",
+            attr: { type: "button", "aria-pressed": String(!filter.type) }
+          });
+          allBtn.createSpan({ text: "전체" });
+          allBtn.createSpan({ cls: "rs-used-count", text: String(p.rows.length) });
+          allBtn.onclick = () => this.change({ type: "", property: "", value: "" });
+          for (const t of usedTypes) {
+            const n = typeCounts.get(t.id) || 0;
+            const pill = this.usedForms.createEl("button", {
+              cls: "rs-used-pill",
+              attr: { type: "button", "aria-pressed": String(filter.type === t.id), title: `${t.name} · ${n}개` }
+            });
+            pill.style.setProperty("--ink", t.color || "#36ac97");
+            const ic = pill.createSpan({ cls: "rs-used-icon", attr: { "aria-hidden": "true" } });
+            setIcon(ic, t.icon || "file-text");
+            pill.createSpan({ text: t.name });
+            pill.createSpan({ cls: "rs-used-count", text: String(n) });
+            pill.onclick = () => this.change({ type: filter.type === t.id ? "" : t.id, property: "", value: "" });
+          }
+        }
       }
     }
     this.types.value = filter.type;
+    this.types.hidden = usedTypes.length > 0 && usedTypes.length <= 6;
     this.browse.bar.ariaLabel = "분류 탐색";
     this.order.value = filter.sort;
     this.order.hidden=filter.chronological;
@@ -668,21 +708,30 @@ class Library extends ItemView {
     const rows=this.browse.draw(cached(this.memo.queries,key,()=>refine(search(p.rows,filter,p.byId,date),this.rules,p.byId.get(filter.type))));
     this.lastRows=rows;
     this.info.empty();
-    if(p.settingsBlocked) this.info.createSpan({cls:"rs-issue",text:"설정 복구 필요 · 읽기 전용"});
-    if(p.failed) action(this.info,"refresh-cw","기록 다시 읽기",()=>p.reload(),"다시 읽기");
-    const count=rows.length===1?"1개 기록":rows.length+"개 기록";
-    this.info.createSpan({text:p.failed?"갱신 실패":p.ready?count:"불러오는 중",attr:{role:"status"}});
-    if (!filter.audit && this.memo.issues)
-      action(this.info,"unlink","출처 점검",()=>this.change({...initialFilter(),audit:true}),"출처 점검");
+    const countLabel = p.failed ? "갱신 실패" : p.ready ? (rows.length === 1 ? "1개" : rows.length + "개") : "불러오는 중";
+    if (this.headerCount) this.headerCount.textContent = p.ready ? (rows.length === p.rows.length ? `${p.rows.length}` : `${rows.length}/${p.rows.length}`) : "…";
     const context = [filter.audit && "출처 점검",filter.source,filter.collection && "#"+filter.collection,filter.value,...this.rules.map(r=>(r.exclude?"제외 ":"")+r.value)].filter(Boolean).join(" · ");
-    if (context) this.info.createSpan({cls:"rs-context",text:context,attr:{title:context}});
-    if (rows.length && filter.scope==="review")
-      action(this.info,"play","복습 시작",()=>new Review(p,rows).open(),"복습 시작");
-    if(rows.some(r=>r.fields?.$steps))action(this.info,"chart-no-axes-combined","검색 결과로 세부 비교",()=>{
-      p.openInsights({mode:"compare",period:"all",type:filter.type||undefined,scope:rows.map(r=>r.path)});
-    },"세부 비교").addClass("rs-compare-open");
-    if (filter.type || filter.query || filter.scope!=="all" || context || caption(filter) || filter.chronological)
-      action(this.info,"x","조건 지우기",()=>this.change(initialFilter()),"초기화");
+    const hasFilter = Boolean(filter.type || filter.query || filter.scope!=="all" || context || caption(filter) || filter.chronological);
+    const hasCompare = rows.some(r=>r.fields?.$steps);
+    const hasReview = Boolean(rows.length && filter.scope==="review");
+    const hasIssues = Boolean(!filter.audit && this.memo.issues);
+    const showInfo = Boolean(p.settingsBlocked || p.failed || hasIssues || context || hasReview || hasCompare || hasFilter);
+    this.info.toggleClass("rs-info-quiet", !showInfo);
+    if (showInfo) {
+      if(p.settingsBlocked) this.info.createSpan({cls:"rs-issue",text:"설정 복구 필요 · 읽기 전용"});
+      if(p.failed) action(this.info,"refresh-cw","기록 다시 읽기",()=>p.reload(),"다시 읽기");
+      this.info.createSpan({text:countLabel,attr:{role:"status"}});
+      if (hasIssues)
+        action(this.info,"unlink","출처 점검",()=>this.change({...initialFilter(),audit:true}),"출처 점검");
+      if (context) this.info.createSpan({cls:"rs-context",text:context,attr:{title:context}});
+      if (hasReview)
+        action(this.info,"play","복습 시작",()=>new Review(p,rows).open(),"복습 시작");
+      if (hasCompare) action(this.info,"chart-no-axes-combined","검색 결과로 세부 비교",()=>{
+        p.openInsights({mode:"compare",period:"all",type:filter.type||undefined,scope:rows.map(r=>r.path)});
+      },"세부 비교").addClass("rs-compare-open");
+      if (hasFilter)
+        action(this.info,"x","조건 지우기",()=>this.change(initialFilter()),"초기화");
+    }
     this.mode.ariaPressed = String(!!this.table);
     const focused=results.ownerDocument.activeElement;
     const previous=results.contains(focused)?this.returnTarget(focused):null;

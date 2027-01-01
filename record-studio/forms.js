@@ -30,15 +30,26 @@ class Picker extends SuggestModal {
     this.setPlaceholder("양식 검색 · 이름, 분야, 초성");
   }
   getSuggestions(query) {
-    const recent = [...this.p.prefs.pins, ...this.p.prefs.recent];
-    const rank = id => recent.includes(id) ? recent.indexOf(id) : 99;
+    const counts = this.p.typeCounts?.() || new Map();
+    const pins = this.p.prefs.pins || [];
+    const recent = this.p.prefs.recent || [];
+    const rank = t => {
+      if (pins.includes(t.id)) return -10000 + pins.indexOf(t.id);
+      const c = counts.get(t.id) || 0;
+      if (c > 0) return -1000 - c;
+      if (recent.includes(t.id)) return recent.indexOf(t.id);
+      return 999;
+    };
     const match=textMatcher(query.trim());
-    return this.p.types.filter(t => match([t.group,t.name,...t.fields.filter(f=>!f.hidden).map(f=>f.label)].join(" "))).sort((a,b) => rank(a.id)-rank(b.id));
+    return this.p.types.filter(t => match([t.group,t.name,...t.fields.filter(f=>!f.hidden).map(f=>f.label)].join(" "))).sort((a,b) => rank(a)-rank(b));
   }
   renderSuggestion(t, el) {
+    const count = this.p.typeCounts?.().get(t.id) || 0;
     el.addClass("rs-pick");
     badge(el, t);
-    el.createSpan({ text:t.group });
+    const meta = el.createSpan({ cls: "rs-pick-meta" });
+    if (count > 0) meta.createSpan({ cls: "rs-pick-count", text: count + "개" });
+    meta.createSpan({ text: t.group });
   }
   onChooseSuggestion(t) { this.choose(t); }
 }

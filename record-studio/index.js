@@ -1,4 +1,4 @@
-const { Plugin, Notice } = require("obsidian");
+const { Plugin, Notice, Menu, setIcon } = require("obsidian");
 const { motionModes } = require("./ui");
 const { RecordStore, enqueue, whenIdle, validPath } = require("./store");
 const { preferences,recoverPreferences,settingsPatch,afterSave } = require("./preferences");
@@ -89,6 +89,14 @@ module.exports = class Studio extends Plugin {
     command("tools","분야 도구 모음",()=>require("./lab-tool-view").openTools(this));
     command("new-tool","새 도구 만들기",()=>require("./lab-tool-view").openTools(this,null,"",true));
     this.syncToolCommands();
+    if (typeof this.addStatusBarItem === "function") {
+      this.statusItem = this.addStatusBarItem();
+      this.statusItem.addClass("rs-status-item");
+      this.statusItem.style.display = "none";
+      this.registerEvent(this.app.workspace.on("active-leaf-change", () => this.syncStatusBar()));
+      this.registerEvent(this.app.workspace.on("file-open", () => this.syncStatusBar()));
+      this.app.workspace.onLayoutReady(() => this.syncStatusBar());
+    }
     command("explorer","연결 탐색기 열기",()=>this.openExplorer());
     command("neighbors","현재 노트의 연결 탐색",()=>this.openExplorer(this.app.workspace.getActiveFile()?.path));
     command("destination","여행지 기록",()=>this.edit(this.capture("","destination")));
@@ -563,10 +571,70 @@ module.exports = class Studio extends Plugin {
     await ws.revealLeaf(leaf);
     return leaf.view;
   }
-  async open(scope) {
+  async open(scope, typeId) {
     const view=await this.show(VIEW);
-    if(scope) view.change({...initialFilter(),scope,sort:"review"});
+    if(typeId) view.change({...initialFilter(),type:typeId});
+    else if(scope) view.change({...initialFilter(),scope,sort:"review"});
     return view;
+  }
+  typeCounts() {
+    const counts = new Map();
+    for (const r of this.rows || []) {
+      counts.set(r.type, (counts.get(r.type) || 0) + 1);
+    }
+    return counts;
+  }
+  syncStatusBar() {
+    const el = this.statusItem;
+    if (!el) return;
+    const activeViewType = this.app.workspace.activeLeaf?.view?.getViewType?.();
+    const file = activeViewType === "markdown" ? this.app.workspace.getActiveFile?.() : null;
+    if (!file || file.extension !== "md" || !validPath(file.path)) {
+      el.style.display = "none";
+      return;
+    }
+    const row = this.rowsByPath?.get(file.path);
+    el.empty();
+    el.style.display = "inline-flex";
+    if (row) {
+      const t = this.kind(row.type);
+      const counts = this.typeCounts();
+      const n = counts.get(t.id) || 0;
+      const btn = el.createEl("button", {
+        cls: "rs-status-btn",
+        attr: { type: "button", title: t.name + " · 양식 메뉴", "aria-label": t.name + " 양식 메뉴" }
+      });
+      btn.style.setProperty("--ink", t.color || "#36ac97");
+      const iconSpan = btn.createSpan({ cls: "rs-status-icon", attr: { "aria-hidden": "true" } });
+      setIcon(iconSpan, t.icon || "file-text");
+      btn.createSpan({ text: t.name });
+      btn.onclick = e => {
+        const menu = new Menu();
+        menu.addItem(i => i.setIcon("library").setTitle(`같은 양식 노트 보기 (${n})`).onClick(() => this.open(null, t.id)));
+        menu.addItem(i => i.setIcon("repeat").setTitle("양식 변경").onClick(() => {
+          new (require("./forms").Picker)(this, async target => {
+            if (target.id === row.type) return;
+            const fresh = await this.store.read(file, false);
+            if (!fresh) return;
+            await this.write({ ...fresh, type: target.id }, false);
+            this.docSheet?.refreshPath(file.path);
+          }).open();
+        }));
+        menu.addItem(i => i.setIcon("sliders-horizontal").setTitle("상세 편집").onClick(() => this.edit(row)));
+        menu.addSeparator();
+        menu.addItem(i => i.setIcon("settings-2").setTitle("양식 관리").onClick(() => new (require("./studio").Manager)(this).open()));
+        menu.showAtMouseEvent(e);
+      };
+    } else {
+      const btn = el.createEl("button", {
+        cls: "rs-status-btn is-plain",
+        attr: { type: "button", title: "이 노트에 기록실 양식 적용", "aria-label": "양식 입히기" }
+      });
+      const iconSpan = btn.createSpan({ cls: "rs-status-icon", attr: { "aria-hidden": "true" } });
+      setIcon(iconSpan, "plus");
+      btn.createSpan({ text: "양식 입히기" });
+      btn.onclick = () => this.applyForm(file);
+    }
   }
   async openExplorer(path) {
     const view=await this.show(EXPLORE);
@@ -622,6 +690,7 @@ module.exports = class Studio extends Plugin {
   redraw() {
     for (const view of this.views) this.refreshView(view);
     for (const desk of this.desks) this.refreshView(desk,"refresh");
+    this.syncStatusBar?.();
   }
   reload() {
     clearTimeout(this.timer);

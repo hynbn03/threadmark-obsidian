@@ -1,4 +1,4 @@
-const { Notice, setIcon } = require("obsidian");
+const { Notice, Menu, setIcon } = require("obsidian");
 const { action, badge, field, syncPillSelect, strip } = require("./ui");
 const { layout } = require("./depth");
 const { isDetail } = require("./specialties");
@@ -10,6 +10,7 @@ const { clockField, readClock } = require("./clock");
 const { parseTaskStats, appendTaskToBody } = require("./task-utils");
 
 const HOST_CLS = "rs-doc-host";
+const PROMPT_CLS = "rs-doc-prompt-host";
 const ACTIVE_CLS = "rs-doc-active";
 const NO_EXTRA_CLS = "rs-doc-no-extra";
 const BODY_SKIP_KEYS = new Set(["poem", "draft"]);
@@ -120,8 +121,37 @@ class DocSheetController {
     el.removeClass(ACTIVE_CLS);
     el.removeClass(NO_EXTRA_CLS);
     el.style.removeProperty("--rs-doc-ink");
-    for (const node of el.querySelectorAll("." + HOST_CLS)) node.remove();
+    for (const node of el.querySelectorAll("." + HOST_CLS + ", ." + PROMPT_CLS)) node.remove();
     this.leaves.delete(leaf);
+  }
+
+  mountPrompt(leaf, view, file) {
+    const root = view?.contentEl;
+    if (!root) return;
+    const prev = this.leaves.get(leaf);
+    if (prev?.promptOnly && prev.path === file.path && prev.hosts?.every(h => h.isConnected)) return;
+    runLeafCleanups(prev);
+    root.removeClass(ACTIVE_CLS);
+    root.removeClass(NO_EXTRA_CLS);
+    root.style.removeProperty("--rs-doc-ink");
+    for (const node of root.querySelectorAll("." + HOST_CLS + ", ." + PROMPT_CLS)) node.remove();
+    const sizer = root.querySelector(".markdown-source-view .cm-sizer");
+    if (!sizer) return;
+    const host = document.createElement("div");
+    host.className = PROMPT_CLS;
+    const meta = sizer.querySelector(":scope > .metadata-container") || sizer.querySelector(":scope > .inline-title");
+    if (meta) meta.after(host);
+    else sizer.prepend(host);
+    const bar = host.createDiv("rs-doc-prompt");
+    const btn = bar.createEl("button", {
+      cls: "rs-doc-prompt-btn",
+      attr: { type: "button", title: "이 노트에 기록실 양식 적용", "aria-label": "양식 입히기" }
+    });
+    const iconSpan = btn.createSpan({ attr: { "aria-hidden": "true" } });
+    setIcon(iconSpan, "plus");
+    btn.createSpan({ text: "양식 입히기" });
+    btn.onclick = () => this.p.applyForm(file);
+    this.leaves.set(leaf, { path: file.path, promptOnly: true, hosts: [host] });
   }
 
   refreshAll() {
@@ -162,7 +192,7 @@ class DocSheetController {
     const activeEl = view.contentEl.ownerDocument?.activeElement;
     const indexed = this.p.rowsByPath?.get(file.path);
     const curTypeSig = row => typeSig(this.p.kind(row.type), this.p.prefs.layouts?.[row.type]);
-    const needsRender = row => !prev || prev.path !== row.path || prev.raw !== row.raw || prev.typeSig !== curTypeSig(row) || !prev.hosts.every(h => h.isConnected);
+    const needsRender = row => !prev || prev.promptOnly || prev.path !== row.path || prev.raw !== row.raw || prev.typeSig !== curTypeSig(row) || !prev.hosts.every(h => h.isConnected);
     const isFocusedInCard = row => prev && prev.path === row.path && activeEl && prev.hosts.some(h => h.contains(activeEl));
     const sigChanged = indexed && prev && prev.path === indexed.path && prev.typeSig !== curTypeSig(indexed);
 
@@ -183,7 +213,7 @@ class DocSheetController {
     if (view.file !== file) return;
     if (this.savingPaths.has(file.path) || (this.recentSaves.get(file.path) || 0) > Date.now()) return;
     if (!row) {
-      this.clearLeaf(leaf);
+      this.mountPrompt(leaf, view, file);
       return;
     }
     const latestIndexed = this.p.rowsByPath?.get(file.path);
@@ -210,7 +240,7 @@ class DocSheetController {
     root.addClass(ACTIVE_CLS);
     root.toggleClass(NO_EXTRA_CLS, !(row[extraHeader]?.length));
     root.style.setProperty("--rs-doc-ink", type.color || "#36ac97");
-    for (const old of root.querySelectorAll("." + HOST_CLS)) old.remove();
+    for (const old of root.querySelectorAll("." + HOST_CLS + ", ." + PROMPT_CLS)) old.remove();
     const hosts = [];
     const syncers = [];
     const cleanups = [];
@@ -228,6 +258,7 @@ class DocSheetController {
     }
 
     this.leaves.set(leaf, { path: row.path, raw: row.raw, typeSig: sig, hosts, syncers, cleanups });
+    p.syncStatusBar?.();
   }
 
   buildCard(host, leaf, view, file, initialRow, type, isCollapsed, siblingSyncers, cleanups, animate = false) {
@@ -328,10 +359,9 @@ class DocSheetController {
     let reflectOn = isWriting
       ? Boolean(typeof currentRow.body === "string" && currentRow.body.includes(SUMMARY_START))
       : p.prefs.autoReflect !== false;
-    const reflectBtn = action(tools, "file-check-2", "문서 본문에 양식 요약 자동 반영", async () => {
+    const toggleReflect = async () => {
       if (isWriting) {
         reflectOn = !reflectOn;
-        reflectBtn.ariaPressed = String(reflectOn);
         if (reflectOn) await persist({});
         return;
       }
@@ -339,13 +369,10 @@ class DocSheetController {
       const ok = await p.updateFromControl({ autoReflect: next });
       if (ok !== false) {
         reflectOn = next;
-        reflectBtn.ariaPressed = String(next);
         if (next) await persist({});
       }
-    }, "본문 반영");
-    reflectBtn.ariaPressed = String(reflectOn);
-
-    action(tools, "sliders-horizontal", "상세 편집 창 열기", async () => {
+    };
+    const openDetailModal = async () => {
       if (dirty) await persist({});
       else if (currentRow._partial) {
         try {
@@ -357,8 +384,33 @@ class DocSheetController {
         }
       }
       p.edit(currentRow);
+    };
+    const moreBtn = action(tools, "more-horizontal", "더 보기", e => {
+      const menu = new Menu();
+      const sameCount = p.typeCounts?.().get(type.id) || 0;
+      menu.addItem(i => i.setIcon("library").setTitle(`같은 양식 노트 보기 (${sameCount})`).onClick(() => p.open(null, type.id)));
+      menu.addItem(i => i.setIcon(reflectOn ? "check" : "file-check-2")
+        .setTitle(reflectOn ? "본문 요약 반영 켜짐" : "본문 요약 반영")
+        .onClick(() => { void toggleReflect(); }));
+      if (taskAddBtn) {
+        menu.addItem(i => i.setIcon("plus-square").setTitle("할 일 빠르게 추가").onClick(() => {
+          if (!taskAddRow) return;
+          taskAddRow.hidden = false;
+          taskAddInput?.focus();
+        }));
+      }
+      menu.addSeparator();
+      menu.addItem(i => i.setIcon("sliders-horizontal").setTitle("상세 편집 창 열기").onClick(() => { void openDetailModal(); }));
+      menu.addItem(i => i.setIcon("layout-list").setTitle("양식 편집").onClick(() => {
+        const isBuiltin = Boolean(p.builtinById?.has?.(type.id));
+        new (require("./studio").Builder)(p, type, false, isBuiltin).open();
+      }));
+      menu.addItem(i => i.setIcon("home").setTitle("기록실 열기").onClick(() => p.open()));
+      menu.showAtMouseEvent(e);
     });
-    action(tools, "library", "기록실 열기", () => p.open());
+    moreBtn.addClass("rs-doc-more-btn");
+    tools.insertBefore(star, moreBtn);
+    const reflectBtn = { get ariaPressed() { return String(reflectOn); }, set ariaPressed(_v) {} };
     const toggle = action(tools, isCollapsed ? "chevron-down" : "chevron-up", isCollapsed ? "양식 펼치기" : "양식 접기", () => {
       const next = !card.classList.toggle("rs-doc-collapsed");
       if (next) this.collapsed.delete(currentRow.path);

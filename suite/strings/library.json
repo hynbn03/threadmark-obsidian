@@ -833,5 +833,15 @@
   "+ 복습일": "+ Review date",
   "할 일 ": "Tasks ",
   "심화 질문 (": "Deep prompts (",
-  " 완료": " done"
+  " 완료": " done",
+  " · 양식 메뉴": " · Form menu",
+  " 양식 메뉴": " form menu",
+  "상세 편집": "Edit details",
+  "양식 입히기": "Add form",
+  "본문 요약 반영 켜짐": "Body summary sync on",
+  "본문 요약 반영": "Sync body summary",
+  "같은 양식 노트 보기 (": "View notes with this form (",
+  "모든 양식 (": "All forms (",
+  "1개": "1 note",
+  "개": " notes"
 }
