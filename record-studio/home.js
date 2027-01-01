@@ -43,7 +43,13 @@ function renderHome(lib, container, p) {
   const home = container.createDiv("rs-home");
 
   if (!p.ready) {
-    home.createDiv({ cls: "rs-home-loading", text: "불러오는 중" });
+    const sk = home.createDiv({ cls: "rs-home-skeleton", attr: { role: "status", "aria-label": "기록실을 불러오는 중" } });
+    sk.createDiv({ cls: "rs-sk-label", text: "기록실을 불러오는 중…" });
+    sk.createDiv("rs-sk-bar is-wide");
+    sk.createDiv("rs-sk-bar");
+    sk.createDiv("rs-sk-bar is-short");
+    const grid = sk.createDiv("rs-sk-grid");
+    for (let i = 0; i < 3; i++) grid.createDiv("rs-sk-card");
     return;
   }
 

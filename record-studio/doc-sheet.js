@@ -7,9 +7,38 @@ const { syncBodyFields, stripSummary, SUMMARY_START } = require("./doc-sync");
 const { validPath, extraHeader } = require("./store");
 const wellness = require("./wellness");
 const { clockField, readClock } = require("./clock");
-const { parseTaskStats, appendTaskToBody } = require("./task-utils");
-const { createNoteTaskSection } = require("./task-panel");
+const { parseTaskStats, appendTaskToBody, detectLegacyTemplateNoise, cleanLegacyTemplateNoise, appendTasksToBody, extractTasks } = require("./task-utils");
+const { createNoteTaskSection, findCarryoverTasks } = require("./task-panel");
 const { effectiveBodyTemplate } = require("./note-templates");
+const { isDate } = require("./facets");
+
+function placeHost(container, host) {
+  const modHeader = container.querySelector(":scope > .mod-header");
+  if (modHeader) {
+    modHeader.appendChild(host);
+    return;
+  }
+  const meta = container.querySelector(":scope > .metadata-container") || container.querySelector(":scope > .inline-title");
+  if (meta) {
+    meta.after(host);
+    return;
+  }
+  const cmContent = container.querySelector(":scope > .cm-contentContainer");
+  if (cmContent) {
+    cmContent.before(host);
+    return;
+  }
+  container.prepend(host);
+}
+
+function formatNavDateLabel(isoDay) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(isoDay || ""));
+  if (!m) return isoDay || "";
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12, 0, 0, 0);
+  if (!Number.isFinite(d.getTime())) return isoDay;
+  const wk = new Intl.DateTimeFormat("ko-KR", { weekday: "short" }).format(d);
+  return `${isoDay} (${wk})`;
+}
 
 const HOST_CLS = "rs-doc-host";
 const PROMPT_CLS = "rs-doc-prompt-host";
@@ -141,9 +170,7 @@ class DocSheetController {
     if (!sizer) return;
     const host = document.createElement("div");
     host.className = PROMPT_CLS;
-    const meta = sizer.querySelector(":scope > .metadata-container") || sizer.querySelector(":scope > .inline-title");
-    if (meta) meta.after(host);
-    else sizer.prepend(host);
+    placeHost(sizer, host);
     const bar = host.createDiv("rs-doc-prompt");
     const btn = bar.createEl("button", {
       cls: "rs-doc-prompt-btn",
@@ -153,6 +180,14 @@ class DocSheetController {
     setIcon(iconSpan, "plus");
     btn.createSpan({ text: "양식 입히기" });
     btn.onclick = () => this.p.applyForm(file);
+    if (isDate(file.basename.slice(0, 10))) {
+      const dailyBtn = bar.createEl("button", {
+        cls: "rs-doc-prompt-btn is-daily-suggest",
+        attr: { type: "button", title: "이 날짜 노트에 하루 한 줄 일지 양식 적용" },
+        text: "하루 한 줄 일지로 전환"
+      });
+      dailyBtn.onclick = () => this.p.applyForm(file, this.p.kind("daily-log"));
+    }
     this.leaves.set(leaf, { path: file.path, promptOnly: true, hosts: [host] });
   }
 
@@ -252,9 +287,7 @@ class DocSheetController {
     for (const container of targets) {
       const host = document.createElement("div");
       host.className = HOST_CLS;
-      const meta = container.querySelector(":scope > .metadata-container") || container.querySelector(":scope > .inline-title");
-      if (meta) meta.after(host);
-      else container.prepend(host);
+      placeHost(container, host);
       hosts.push(host);
       syncers.push(this.buildCard(host, leaf, view, file, row, type, isCollapsed, syncers, cleanups, animate));
     }
@@ -267,7 +300,8 @@ class DocSheetController {
     const { p } = this;
     let currentRow = initialRow;
     let dirty = false;
-    const card = host.createDiv({ cls: animate ? "rs-doc-card rs-doc-enter" : "rs-doc-card" });
+    const isDaily = type.id === "daily-log";
+    const card = host.createDiv({ cls: (animate ? "rs-doc-card rs-doc-enter" : "rs-doc-card") + (isDaily ? " rs-doc-daily" : "") });
     card.style.setProperty("--ink", type.color || "#36ac97");
     if (isCollapsed) card.addClass("rs-doc-collapsed");
 
@@ -281,6 +315,48 @@ class DocSheetController {
         await persist({ type: target.id });
       }).open();
     };
+
+    const hasDayField = isDaily || type.fields?.some(f => !f.hidden && f.key === "day" && f.type === "date");
+    let dateNavLabel = null;
+    let dateTodayBtn = null;
+    const resolveCurDay = r => {
+      const fd = r?.fields?.day;
+      if (typeof fd === "string" && isDate(fd)) return fd;
+      const td = (r?.title || "").slice(0, 10);
+      if (isDate(td)) return td;
+      return isDaily ? localDay() : "";
+    };
+    const syncDateNav = r => {
+      if (!dateNavLabel) return;
+      const curDay = resolveCurDay(r);
+      dateNavLabel.textContent = curDay ? formatNavDateLabel(curDay) : "";
+      if (dateTodayBtn) dateTodayBtn.hidden = !isDaily || curDay === localDay();
+    };
+    if (hasDayField) {
+      const nav = top.createDiv("rs-doc-date-nav");
+      const prevBtn = nav.createEl("button", {
+        cls: "rs-doc-nav-btn",
+        attr: { type: "button", title: "이전 날짜 기록", "aria-label": "이전 날짜 기록" }
+      });
+      setIcon(prevBtn, "chevron-left");
+      prevBtn.onclick = () => { void p.navigateDatedNote?.(currentRow, -1); };
+      dateNavLabel = nav.createSpan({ cls: "rs-doc-date-label" });
+      const nextBtn = nav.createEl("button", {
+        cls: "rs-doc-nav-btn",
+        attr: { type: "button", title: "다음 날짜 기록", "aria-label": "다음 날짜 기록" }
+      });
+      setIcon(nextBtn, "chevron-right");
+      nextBtn.onclick = () => { void p.navigateDatedNote?.(currentRow, 1); };
+      if (isDaily) {
+        dateTodayBtn = nav.createEl("button", {
+          cls: "rs-doc-nav-today",
+          attr: { type: "button", title: "오늘 일지로 이동" },
+          text: "오늘"
+        });
+        dateTodayBtn.onclick = () => { void p.openTodayDailyNote?.(); };
+      }
+      syncDateNav(currentRow);
+    }
 
     const star = action(top, "star", "즐겨찾기", () => {
       const next = !currentRow.starred;
@@ -343,7 +419,7 @@ class DocSheetController {
     });
 
     let taskAddBtn = null;
-    if (initialTaskStats.total > 0 && currentRow.type !== "daily-log") {
+    if (initialTaskStats.total > 0 || isDaily) {
       taskAddBtn = top.createEl("button", {
         cls: "rs-doc-task-btn",
         attr: { type: "button", title: "할 일 보드 열기/닫기", "aria-label": "할 일 보드 열기/닫기" }
@@ -354,6 +430,56 @@ class DocSheetController {
         if (noteTaskPanel) noteTaskPanel.toggleOpen();
       };
     }
+
+    const ctxQuickWrap = top.createDiv("rs-doc-ctx-quick");
+    const syncCtxQuick = rowObj => {
+      ctxQuickWrap.empty();
+      if (!isDaily) { ctxQuickWrap.hidden = true; return; }
+      const carryover = findCarryoverTasks ? findCarryoverTasks(p, rowObj) : [];
+      const hasNoise = detectLegacyTemplateNoise(rowObj?.raw || rowObj?.body || "").hasNoise;
+      if (!carryover.length && !hasNoise) { ctxQuickWrap.hidden = true; return; }
+      ctxQuickWrap.hidden = false;
+      if (carryover.length) {
+        const cBtn = ctxQuickWrap.createEl("button", {
+          cls: "rs-doc-quick-pill",
+          attr: { type: "button", title: "이전 일지의 미완료 할 일 가져오기" },
+          text: `어제 할 일 +${carryover.length}`
+        });
+        cBtn.onclick = async () => {
+          const payloads = carryover.map(t => ({ text: t.cleanText || t.rawText, priority: t.priority, due: t.due }));
+          let added = 0;
+          await mutateFile(raw => {
+            const m = /^(\ufeff?---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$))/.exec(raw);
+            const prefix = m ? m[1] : "";
+            const content = m ? raw.slice(m[1].length) : raw;
+            const before = extractTasks(content, { includeDone: true }).length;
+            const nextBody = appendTasksToBody(content, payloads, { dedupe: true });
+            const after = extractTasks(nextBody, { includeDone: true }).length;
+            added = Math.max(0, after - before);
+            return prefix + nextBody;
+          });
+          new Notice(added ? `이전 일지의 미완료 할 일 ${added}개를 가져왔습니다.` : "이미 모두 반영되어 있습니다.");
+        };
+      }
+      if (hasNoise) {
+        const clBtn = ctxQuickWrap.createEl("button", {
+          cls: "rs-doc-quick-pill is-clean",
+          attr: { type: "button", title: "오래된 템플릿 코드 정리" },
+          text: "템플릿 정리"
+        });
+        clBtn.onclick = async () => {
+          let cleaned = false;
+          await mutateFile(raw => {
+            const next = cleanLegacyTemplateNoise(raw);
+            if (next === raw) return raw;
+            cleaned = true;
+            return next;
+          });
+          new Notice(cleaned ? "오래된 템플릿 코드를 정리했습니다." : "정리할 템플릿 코드가 없습니다.");
+        };
+      }
+    };
+    syncCtxQuick(currentRow);
 
     const status = top.createSpan({ cls: "rs-doc-status", attr: { role: "status" } });
 
@@ -506,7 +632,8 @@ class DocSheetController {
     }
 
     const initialFields = currentRow.fields || {};
-    const visibleCore = (groups.core || []).filter(def => !(type.writing && BODY_SKIP_KEYS.has(def.key) && !initialFields[def.key]));
+    const skipCoreKey = def => (type.writing && BODY_SKIP_KEYS.has(def.key) && !initialFields[def.key]) || (isDaily && def.key === "day");
+    const visibleCore = (groups.core || []).filter(def => !skipCoreKey(def));
     if (!groups.core?.length) card.addClass("rs-doc-compact");
     if (visibleCore.filter(def => def.type === "long").length >= 2) card.addClass("rs-doc-dense-ta");
 
@@ -536,7 +663,7 @@ class DocSheetController {
     const renderGroup = (parent, defs, extraCls = "") => {
       const grid = parent.createDiv(("rs-doc-grid " + extraCls).trim());
       const rowFields = currentRow.fields || {};
-      const visible = defs.filter(def => !(type.writing && BODY_SKIP_KEYS.has(def.key) && !rowFields[def.key]));
+      const visible = defs.filter(def => !((type.writing && BODY_SKIP_KEYS.has(def.key) && !rowFields[def.key]) || (isDaily && def.key === "day")));
       for (let i = 0; i < visible.length; i++) {
         const def = visible[i];
         const useClock = isDose && (def.key === "actual" || def.key === "scheduled");
@@ -813,7 +940,9 @@ class DocSheetController {
       if (tagInput.value !== nextTags) tagInput.value = nextTags;
       if (reviewInput.value !== (saved.review || "")) reviewInput.value = saved.review || "";
       syncReviewEmpty();
+      syncDateNav(saved);
       syncTaskPill(saved.body);
+      syncCtxQuick(saved);
       noteTaskPanel?.update(saved);
       syncExtrasLayout();
       updateMetric();
@@ -951,6 +1080,7 @@ class DocSheetController {
       p,
       file,
       type,
+      defaultOpen: false,
       getRow: () => currentRow,
       mutateFile
     });

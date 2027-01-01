@@ -9,7 +9,7 @@ const { isDate } = require("./facets");
 const { templates, extensions } = require("./templates");
 const { VIEW, EXPLORE, capture, presetFields, initialFilter, catalogOrder, localDay } = require("./model");
 const { appendTaskToBody, formatTaskText, extractTasks } = require("./task-utils");
-const { effectiveBodyTemplate, renderNoteTemplate } = require("./note-templates");
+const { effectiveBodyTemplate, renderNoteTemplate, shiftIsoDay } = require("./note-templates");
 const { registerPlanner } = require("./planner");
 const { enhance } = require("./specialties");
 const {observe,attach,linkFor,inspect}=require("./links");
@@ -84,6 +84,18 @@ module.exports = class Studio extends Plugin {
     const command = (id,name,callback) => this.addCommand({id,name,callback});
     command("open","기록실 열기",()=>this.open());
     command("open-today-daily","오늘 일지 열기",()=>this.openTodayDailyNote());
+    command("prev-daily-note","이전 날짜 일지 열기",()=>{
+      const file=this.app.workspace.getActiveFile();
+      const row=file && (this.rowsByPath?.get(file.path) || null);
+      if (row) return this.navigateDatedNote(row,-1);
+      return this.openDailyNoteForDate(shiftIsoDay(localDay(),-1));
+    });
+    command("next-daily-note","다음 날짜 일지 열기",()=>{
+      const file=this.app.workspace.getActiveFile();
+      const row=file && (this.rowsByPath?.get(file.path) || null);
+      if (row) return this.navigateDatedNote(row,1);
+      return this.openDailyNoteForDate(shiftIsoDay(localDay(),1));
+    });
     require("./block-view").register(this);
     command("lab","분야 작업대 열기",async()=>{
       await this.reload();
@@ -267,17 +279,22 @@ module.exports = class Studio extends Plugin {
   }
   scheduleHydration() {
     if(this.stopped || this.hydrating) return;
-    const run=()=>{
+    const kick=()=>{
       this.hydrationTimer=null;
-      this.hydrationIdleId=null;
-      if(this.stopped) return;
-      void this.hydrateFull();
+      if(this.stopped || this.hydrating) return;
+      const run=()=>{
+        this.hydrationTimer=null;
+        this.hydrationIdleId=null;
+        if(this.stopped) return;
+        void this.hydrateFull();
+      };
+      if(typeof window!=="undefined" && typeof window.requestIdleCallback==="function") {
+        this.hydrationIdleId=window.requestIdleCallback(run);
+      } else {
+        this.hydrationTimer=setTimeout(run,16);
+      }
     };
-    if(typeof window!=="undefined" && typeof window.requestIdleCallback==="function") {
-      this.hydrationIdleId=window.requestIdleCallback(run);
-    } else {
-      this.hydrationTimer=setTimeout(run,16);
-    }
+    this.hydrationTimer=setTimeout(kick,450);
   }
   cancelHydration() {
     if(this.hydrationIdleId!=null && typeof window!=="undefined" && typeof window.cancelIdleCallback==="function") {
@@ -300,6 +317,7 @@ module.exports = class Studio extends Plugin {
     this.hydrating=true;
     const CHUNK=24;
     let anyUpdated=false;
+    let lastRedraw=Date.now();
     try {
       for(let i=0;i<targets.length;i+=CHUNK) {
         if(this.stopped) return;
@@ -331,7 +349,11 @@ module.exports = class Studio extends Plugin {
           anyUpdated=true;
           this.rows=nextRows;
           this.rowsByPath=nextMap;
-          this.redraw();
+          const now=Date.now();
+          if(now-lastRedraw>=500) {
+            lastRedraw=now;
+            this.redraw();
+          }
         }
         if(i+CHUNK<targets.length && !this.stopped) {
           await new Promise(resolve=>{
@@ -350,7 +372,10 @@ module.exports = class Studio extends Plugin {
           });
         }
       }
-      if(anyUpdated && !this.stopped) this.docSheet?.refreshAll();
+      if(anyUpdated && !this.stopped) {
+        this.redraw();
+        this.docSheet?.refreshAll();
+      }
     } finally {
       this.hydrationResolve=null;
       this.hydrating=false;
@@ -521,6 +546,8 @@ module.exports = class Studio extends Plugin {
     return renderNoteTemplate(rawTpl, {
       title: opts.title || "",
       folder: opts.folder || "",
+      dirPath: opts.dirPath || "",
+      baseDay: opts.baseDay || opts.fields?.day || "",
       form: type?.name || "",
       fields: opts.fields || {},
       yesterdayTasks
@@ -540,9 +567,10 @@ module.exports = class Studio extends Plugin {
     const day=stem.slice(0,10);
     if (isDate(day) && type.fields.some(f=>f.key==="day" && f.type==="date")) fields.day=day;
     const folderName=file.parent?.name?.replace(/^\d+\.\s*/,"") || "";
+    const dirPath=file.parent?.path && file.parent.path!=="/" ? file.parent.path : "";
     if (type.id==="course" && !fields.course && folderName) fields.course=folderName;
     try {
-      const tplBody=this.renderFormTemplate(type,{title:stem,folder:folderName,fields});
+      const tplBody=this.renderFormTemplate(type,{title:stem,folder:folderName,dirPath,baseDay:fields.day||"",fields});
       if (tplBody) await this.app.vault.modify(file,tplBody);
       const saved=await this.store.adopt(file,{type:type.id,title:stem,fields},()=>this.ensureWritable());
       this.setRow(saved);
@@ -565,7 +593,7 @@ module.exports = class Studio extends Plugin {
       if (dir && dir!=="/" && !dir.startsWith(".")) {
         let name=baseTitle, n=1;
         while (this.app.vault.getAbstractFileByPath(dir+"/"+name+".md")) name=baseTitle+" ("+(++n)+")";
-        const tplBody=this.renderFormTemplate(type,{title:name,folder:folderName,fields});
+        const tplBody=this.renderFormTemplate(type,{title:name,folder:folderName,dirPath:dir,baseDay:fields.day||stamp,fields});
         file=await this.app.vault.create(dir+"/"+name+".md",tplBody);
         const saved=await this.store.adopt(file,{type:type.id,title:name,fields},()=>this.ensureWritable());
         this.setRow(saved);
@@ -574,7 +602,7 @@ module.exports = class Studio extends Plugin {
         this.docSheet?.refreshPath(saved.path);
         return;
       }
-      const tplBody=this.renderFormTemplate(type,{title:baseTitle,folder:FOLDER,fields});
+      const tplBody=this.renderFormTemplate(type,{title:baseTitle,folder:FOLDER,dirPath:FOLDER,baseDay:fields.day||stamp,fields});
       const saved=await this.write({...this.capture("",type.id),title:baseTitle,fields,body:tplBody});
       await this.openNote(saved.path);
       this.docSheet?.refreshPath(saved.path);
@@ -594,11 +622,14 @@ module.exports = class Studio extends Plugin {
     try {
       this.ensureWritable();
       const fields=presetFields(type);
+      const stemDay=file.basename.slice(0,10);
+      if (isDate(stemDay) && type.fields.some(f=>f.key==="day" && f.type==="date")) fields.day=stemDay;
       const rawCurrent=await this.app.vault.read(file);
       const hdr=/^\ufeff?---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/.exec(rawCurrent);
       const currentBody=hdr ? rawCurrent.slice(hdr[0].length) : rawCurrent;
       if (!currentBody.trim()) {
-        const tplBody=this.renderFormTemplate(type,{title:file.basename,folder:file.parent?.name || "",fields});
+        const dirPath=file.parent?.path && file.parent.path!=="/" ? file.parent.path : "";
+        const tplBody=this.renderFormTemplate(type,{title:file.basename,folder:file.parent?.name || "",dirPath,baseDay:fields.day||"",fields});
         if (tplBody) {
           await this.app.vault.process(file,raw=>{
             const m=/^\ufeff?---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/.exec(raw);
@@ -653,12 +684,15 @@ module.exports = class Studio extends Plugin {
     return view;
   }
   async openTodayDailyNote(initialTask = "", opts = {}) {
-    const today = localDay();
+    return this.openDailyNoteForDate(localDay(), initialTask, opts);
+  }
+  async openDailyNoteForDate(targetDay, initialTask = "", opts = {}) {
+    const day = /^\d{4}-\d{2}-\d{2}$/.test(String(targetDay || "")) ? String(targetDay) : localDay();
     const rawTask = String(initialTask ?? "").trim();
     const taskText = rawTask ? formatTaskText(rawTask, { priority: opts.priority, due: opts.due }) : "";
     const shouldOpen = opts.open !== false;
-    const isTodayDaily = r => r && r.type === "daily-log" && (r.fields?.day === today || (r.title || "").trim() === today);
-    let target = (this.rows || []).find(isTodayDaily) || null;
+    const isTargetDaily = r => r && r.type === "daily-log" && (r.fields?.day === day || (r.title || "").trim() === day);
+    let target = (this.rows || []).find(isTargetDaily) || null;
     if (target) {
       const file = this.app.vault.getAbstractFileByPath(target.path);
       if (file?.extension === "md") {
@@ -692,13 +726,13 @@ module.exports = class Studio extends Plugin {
     }
     if (!dir) dir = FOLDER;
     const type = this.kind("daily-log");
-    const fields = { ...presetFields(type), day: today };
+    const fields = { ...presetFields(type), day };
     const folderLabel = dir === FOLDER ? FOLDER : (dir.split("/").pop() || dir);
-    const tplBody = this.renderFormTemplate(type, { title: today, folder: folderLabel, fields });
+    const tplBody = this.renderFormTemplate(type, { title: day, folder: folderLabel, dirPath: dir, baseDay: day, fields });
     const initialBody = taskText ? appendTaskToBody(tplBody, taskText) : tplBody;
     let saved = null;
     if (dir && dir !== FOLDER) {
-      const candidatePath = `${dir}/${today}.md`;
+      const candidatePath = `${dir}/${day}.md`;
       const existingFile = this.app.vault.getAbstractFileByPath(candidatePath);
       if (existingFile?.extension === "md") {
         if (taskText) {
@@ -706,11 +740,11 @@ module.exports = class Studio extends Plugin {
         }
         saved = await this.store.read(existingFile, false);
         if (!saved) {
-          saved = await this.store.adopt(existingFile, { type: "daily-log", title: today, fields }, () => this.ensureWritable());
+          saved = await this.store.adopt(existingFile, { type: "daily-log", title: day, fields }, () => this.ensureWritable());
         }
       } else {
         const file = await this.app.vault.create(candidatePath, initialBody);
-        saved = await this.store.adopt(file, { type: "daily-log", title: today, fields }, () => this.ensureWritable());
+        saved = await this.store.adopt(file, { type: "daily-log", title: day, fields }, () => this.ensureWritable());
       }
       if (saved) {
         this.setRow(saved);
@@ -720,7 +754,7 @@ module.exports = class Studio extends Plugin {
     } else {
       saved = await this.write({
         ...this.capture("", "daily-log"),
-        title: today,
+        title: day,
         fields,
         body: initialBody
       });
@@ -728,6 +762,38 @@ module.exports = class Studio extends Plugin {
     }
     if (saved && shouldOpen) await this.openNote(saved.path);
     return saved;
+  }
+  async navigateDatedNote(row, delta) {
+    if (!row) return;
+    const dir = delta < 0 ? -1 : 1;
+    if (row.type === "daily-log") {
+      const curDay = /^\d{4}-\d{2}-\d{2}$/.test(row.fields?.day || "")
+        ? row.fields.day
+        : /^\d{4}-\d{2}-\d{2}$/.test((row.title || "").slice(0, 10))
+          ? row.title.slice(0, 10)
+          : localDay();
+      return this.openDailyNoteForDate(shiftIsoDay(curDay, dir));
+    }
+    const dayKey = r => {
+      const fd = r.fields?.day;
+      if (typeof fd === "string" && /^\d{4}-\d{2}-\d{2}$/.test(fd)) return fd;
+      const td = (r.title || "").slice(0, 10);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(td)) return td;
+      return r.created ? localDay(0, r.created) : "";
+    };
+    const curKey = dayKey(row);
+    const siblings = (this.rows || [])
+      .filter(r => r && r.type === row.type && r.path !== row.path)
+      .map(r => ({ row: r, key: dayKey(r) }))
+      .filter(x => x.key)
+      .sort((a, b) => a.key.localeCompare(b.key) || a.row.path.localeCompare(b.row.path));
+    const target = dir < 0
+      ? siblings.filter(x => x.key < curKey || (x.key === curKey && x.row.path < row.path)).at(-1)
+      : siblings.find(x => x.key > curKey || (x.key === curKey && x.row.path > row.path));
+    if (!target) {
+      return new Notice(dir < 0 ? "이전 날짜 기록이 없습니다." : "다음 날짜 기록이 없습니다.");
+    }
+    await this.openNote(target.row.path);
   }
   typeCounts() {
     const counts = new Map();

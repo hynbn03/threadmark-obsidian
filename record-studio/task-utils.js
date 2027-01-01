@@ -7,7 +7,7 @@ const SUMMARY_END = '<!-- record-studio:fields:end -->';
 const DATE_PATH_TAG_RE = /^(?:daily|journal|diary|log|note)[/-]\d{4}[-/]\d{2}[-/]\d{2}$/i;
 const PURE_DATE_TAG_RE = /^\d{4}[-/]\d{2}[-/]\d{2}$/;
 const ISO_DATE_RE = /\d{4}-\d{2}-\d{2}/g;
-const TODO_HEADING_RE = /^\s*#{1,3}\s+(?:\[\s*to\s*do\s*\]|to\s*do|오늘\s*할\s*일|할\s*일|today'?s?\s*tasks?|tasks?)\s*$/i;
+const TODO_HEADING_RE = /^\s*#{1,3}\s+(?:\[\s*to\s*do\s*\]|to\s*do|오늘\s*꼭\s*끝낼\s*(?:일|3가지)|오늘\s*할\s*일|할\s*일|top\s*tasks?\s*today|today'?s?\s*tasks?|tasks?)\s*$/i;
 const ANY_HEADING_RE = /^\s*#{1,6}\s+/;
 const FENCE_OPEN_RE = /^\s*(`{3,}|~{3,})/;
 

@@ -1697,6 +1697,52 @@ button.rs-status-pill[aria-pressed="true"] .rs-status-pill-count {
   color: var(--rs-dim);
   font-size: 13px;
 }
+.rs-home-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px 2px;
+}
+.rs-sk-label {
+  font-size: 12.5px;
+  color: var(--rs-dim);
+  margin-bottom: 4px;
+}
+.rs-sk-bar {
+  height: 16px;
+  border-radius: 7px;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--text-normal) 6%, transparent) 25%,
+    color-mix(in srgb, var(--text-normal) 12%, transparent) 50%,
+    color-mix(in srgb, var(--text-normal) 6%, transparent) 75%
+  );
+  background-size: 200% 100%;
+  animation: rs-shimmer 1.3s ease-in-out infinite;
+}
+.rs-sk-bar.is-wide { width: 100%; height: 34px; }
+.rs-sk-bar.is-short { width: 62%; }
+.rs-sk-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 8px;
+}
+.rs-sk-card {
+  height: 62px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--text-normal) 6%, transparent);
+}
+@keyframes rs-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+body[data-rs-motion="off"] .rs-sk-bar {
+  animation: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .rs-sk-bar { animation: none !important; }
+}
 .rs-home-section {
   display: flex;
   flex-direction: column;

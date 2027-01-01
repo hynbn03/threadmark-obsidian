@@ -1068,7 +1068,7 @@ function findCarryoverTasks(p, currentRow) {
 function createNoteTaskSection(parent, ctx) {
   const { p, type, getRow, mutateFile } = ctx;
   const isDaily = type?.id === "daily-log";
-  let isOpen = isDaily;
+  let isOpen = ctx.defaultOpen !== undefined ? Boolean(ctx.defaultOpen) : false;
   let filterMode = "open"; // "open" | "all" | "done"
   let prioFilter = "all";
   let tagFilter = "";
@@ -1389,4 +1389,4 @@ function createNoteTaskSection(parent, ctx) {
   };
 }
 
-module.exports = { renderHomeTaskSection, createNoteTaskSection };
+module.exports = { renderHomeTaskSection, createNoteTaskSection, findCarryoverTasks };
