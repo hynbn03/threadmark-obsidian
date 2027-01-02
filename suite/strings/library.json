@@ -1347,5 +1347,9 @@
   "기록실을 불러오는 중": "Loading Record Studio",
   "기록실을 불러오는 중…": "Loading Record Studio…",
   "작업 공간을 준비하는 중...": "Preparing workspace...",
-  "기록과 편집기를 불러오고 있습니다": "Loading your records and editor"
+  "기록과 편집기를 불러오고 있습니다": "Loading your records and editor",
+  "최근 미완료 가져오기 (": "Import recent open (",
+  "최근 일지의 미완료 할 일 ": "Imported ",
+  "최근 일지의 미완료 할 일 가져오기": "Import open tasks from recent daily note",
+  "최근 미완료 +": "Recent open +"
 }

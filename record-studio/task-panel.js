@@ -104,6 +104,74 @@ function saveTaskFilter(filter) {
   } catch { /* Device storage optional. */ }
 }
 
+const CARRYOVER_STORAGE_KEY = "record-studio:carryover-imported:v1";
+const carryoverMemory = new Map();
+
+function getCarryoverStorage() {
+  try {
+    if (typeof window !== "undefined" && window?.localStorage) return window.localStorage;
+  } catch { /* ignore */ }
+  try {
+    if (typeof localStorage !== "undefined" && localStorage) return localStorage;
+  } catch { /* ignore */ }
+  return null;
+}
+
+function readCarryoverMap() {
+  const storage = getCarryoverStorage();
+  if (storage) {
+    try {
+      const raw = storage.getItem(CARRYOVER_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          return parsed;
+        }
+      }
+      return {};
+    } catch { /* fall through to memory */ }
+  }
+  const out = {};
+  for (const [k, v] of carryoverMemory.entries()) out[k] = v;
+  return out;
+}
+
+function writeCarryoverMap(map) {
+  const entries = Object.entries(map || {})
+    .filter(([, v]) => v && typeof v === "object" && typeof v.sourcePath === "string" && typeof v.sourceDay === "string" && Array.isArray(v.keys))
+    .sort((a, b) => (Number(b[1].at) || 0) - (Number(a[1].at) || 0))
+    .slice(0, 60);
+  const pruned = Object.fromEntries(entries);
+  carryoverMemory.clear();
+  for (const [k, v] of entries) carryoverMemory.set(k, v);
+  const storage = getCarryoverStorage();
+  if (storage) {
+    try {
+      storage.setItem(CARRYOVER_STORAGE_KEY, JSON.stringify(pruned));
+    } catch { /* Device storage optional. */ }
+  }
+}
+
+function markCarryoverImported(targetPath, sourcePath, sourceDay, openKeys) {
+  if (!targetPath || !sourcePath || !sourceDay) return;
+  const normalized = [...new Set((Array.isArray(openKeys) ? openKeys : []).map(k => String(k || "").trim()).filter(Boolean))];
+  const map = readCarryoverMap();
+  const prev = map[targetPath];
+  const merged = prev && prev.sourcePath === sourcePath && prev.sourceDay === sourceDay && Array.isArray(prev.keys)
+    ? [...new Set([...prev.keys, ...normalized])]
+    : normalized;
+  map[targetPath] = { sourcePath, sourceDay, keys: merged, at: Date.now() };
+  writeCarryoverMap(map);
+}
+
+function resetCarryoverStore() {
+  carryoverMemory.clear();
+  const storage = getCarryoverStorage();
+  if (storage) {
+    try { storage.removeItem(CARRYOVER_STORAGE_KEY); } catch { /* ignore */ }
+  }
+}
+
 function normalizeKey(text) {
   return parseTaskLineMeta(text).cleanText.normalize("NFC").toLowerCase().replace(/\s+/g, " ").trim();
 }
@@ -1043,26 +1111,75 @@ function renderHomeTaskSection(lib, parent, p) {
   }
 }
 
-function findCarryoverTasks(p, currentRow) {
-  if (!currentRow || currentRow.type !== "daily-log") return [];
+function findCarryoverInfo(p, currentRow) {
+  if (!currentRow || currentRow.type !== "daily-log") {
+    return { source: null, tasks: [], allOpenKeys: [] };
+  }
   const curDay = currentRow.fields?.day || (currentRow.title || "").trim() || localDay();
-  const existingKeys = new Set(
-    extractTasks(currentRow.body || "", { includeDone: true }).map(t => normalizeKey(t.rawText))
-  );
   const earlier = (p.rows || [])
     .filter(r => r && r.type === "daily-log" && r.path !== currentRow.path)
     .map(r => ({ row: r, day: r.fields?.day || (r.title || "").trim() || "" }))
     .filter(x => /^\d{4}-\d{2}-\d{2}$/.test(x.day) && x.day < curDay)
-    .sort((a, b) => b.day.localeCompare(a.day));
-  for (const cand of earlier) {
-    const open = extractTasks(cand.row.body || "", { includeDone: false });
-    const missing = open.filter(t => {
-      const k = normalizeKey(t.rawText);
-      return k && !existingKeys.has(k);
-    });
-    if (missing.length) return missing;
+    .sort((a, b) =>
+      b.day.localeCompare(a.day)
+      || String(b.row.updated || "").localeCompare(String(a.row.updated || ""))
+      || String(a.row.path || "").localeCompare(String(b.row.path || ""))
+    );
+  const latest = earlier[0];
+  if (!latest) {
+    return { source: null, tasks: [], allOpenKeys: [] };
   }
-  return [];
+  const rawOpen = extractTasks(latest.row.body || "", { includeDone: false });
+  const uniqueOpen = [];
+  const openKeySet = new Set();
+  for (const t of rawOpen) {
+    const k = normalizeKey(t.rawText);
+    if (!k || openKeySet.has(k)) continue;
+    openKeySet.add(k);
+    uniqueOpen.push(t);
+  }
+  const allOpenKeys = [...openKeySet];
+  const map = readCarryoverMap();
+  const saved = map[currentRow.path];
+  const savedApplies = Boolean(
+    saved
+    && saved.sourcePath === latest.row.path
+    && saved.sourceDay === latest.day
+    && Array.isArray(saved.keys)
+  );
+  let pruned = [];
+  if (savedApplies) {
+    pruned = saved.keys.filter(k => openKeySet.has(k));
+    if (pruned.length !== saved.keys.length) {
+      map[currentRow.path] = { ...saved, keys: pruned, at: Date.now() };
+      writeCarryoverMap(map);
+    }
+  }
+  if (!uniqueOpen.length) {
+    return { source: latest, tasks: [], allOpenKeys: [] };
+  }
+  const importedSet = new Set(savedApplies ? pruned : []);
+  const existingKeys = new Set(
+    extractTasks(currentRow.body || "", { includeDone: true })
+      .map(t => normalizeKey(t.rawText))
+      .filter(Boolean)
+  );
+  const missing = uniqueOpen.filter(t => {
+    const k = normalizeKey(t.rawText);
+    return k && !existingKeys.has(k) && !importedSet.has(k);
+  });
+  return { source: latest, tasks: missing, allOpenKeys };
+}
+
+function findCarryoverTasks(p, currentRow) {
+  return findCarryoverInfo(p, currentRow).tasks;
+}
+
+function carryoverSignature(p, currentRow) {
+  const info = findCarryoverInfo(p, currentRow);
+  return info.source
+    ? `${info.source.row.path}|${info.source.day}|${info.tasks.map(t => normalizeKey(t.rawText)).join("\n")}`
+    : "";
 }
 
 function createNoteTaskSection(parent, ctx) {
@@ -1172,14 +1289,15 @@ function createNoteTaskSection(parent, ctx) {
       };
     }
 
-    const carryover = isDaily ? findCarryoverTasks(p, row) : [];
+    const carryInfo = isDaily ? findCarryoverInfo(p, row) : { source: null, tasks: [], allOpenKeys: [] };
+    const carryover = carryInfo.tasks;
     if (carryover.length || hasNoise) {
       const ctxBar = el.createDiv("rs-tp-ctx-actions");
       if (carryover.length) {
         const carryBtn = ctxBar.createEl("button", {
           cls: "rs-tp-ctx-btn",
-          attr: { type: "button" },
-          text: `어제 미완료 가져오기 (${carryover.length})`
+          attr: { type: "button", title: "최근 일지의 미완료 할 일 가져오기" },
+          text: `최근 미완료 가져오기 (${carryover.length})`
         });
         carryBtn.onclick = async () => {
           try {
@@ -1195,7 +1313,11 @@ function createNoteTaskSection(parent, ctx) {
               added = Math.max(0, after - before);
               return prefix + nextBody;
             });
-            new Notice(added ? `이전 일지의 미완료 할 일 ${added}개를 가져왔습니다.` : "이미 모두 반영되어 있습니다.");
+            if (carryInfo.source) {
+              markCarryoverImported(row.path, carryInfo.source.row.path, carryInfo.source.day, carryInfo.allOpenKeys);
+            }
+            p.docSheet?.refreshCarryover?.();
+            new Notice(added ? `최근 일지의 미완료 할 일 ${added}개를 가져왔습니다.` : "이미 모두 반영되어 있습니다.");
           } catch (err) {
             new Notice(err?.message || "할 일을 가져오지 못했습니다.");
           }
@@ -1389,4 +1511,12 @@ function createNoteTaskSection(parent, ctx) {
   };
 }
 
-module.exports = { renderHomeTaskSection, createNoteTaskSection, findCarryoverTasks };
+module.exports = {
+  renderHomeTaskSection,
+  createNoteTaskSection,
+  findCarryoverTasks,
+  findCarryoverInfo,
+  markCarryoverImported,
+  carryoverSignature,
+  resetCarryoverStore
+};

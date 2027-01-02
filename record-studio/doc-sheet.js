@@ -8,7 +8,7 @@ const { validPath, extraHeader } = require("./store");
 const wellness = require("./wellness");
 const { clockField, readClock } = require("./clock");
 const { parseTaskStats, appendTaskToBody, detectLegacyTemplateNoise, cleanLegacyTemplateNoise, appendTasksToBody, extractTasks } = require("./task-utils");
-const { createNoteTaskSection, findCarryoverTasks } = require("./task-panel");
+const { createNoteTaskSection, findCarryoverInfo, markCarryoverImported, carryoverSignature } = require("./task-panel");
 const { effectiveBodyTemplate } = require("./note-templates");
 const { isDate } = require("./facets");
 
@@ -206,6 +206,22 @@ class DocSheetController {
     });
   }
 
+  refreshCarryover() {
+    if (this.p.app?.workspace?.layoutReady === false) return;
+    this.p.app.workspace.iterateAllLeaves?.(leaf => {
+      if (leaf?.view?.getViewType?.() !== "markdown") return;
+      const entry = this.leaves.get(leaf);
+      if (!entry || entry.promptOnly) return;
+      const row = this.p.rowsByPath?.get(entry.path);
+      if (!row || row.type !== "daily-log") return;
+      const nextCarrySig = carryoverSignature(this.p, row);
+      if (entry.carrySig !== nextCarrySig) {
+        entry.carrySig = nextCarrySig;
+        for (const syncFn of entry.syncers || []) syncFn(row);
+      }
+    });
+  }
+
   mountTargets(view) {
     const root = view?.contentEl;
     if (!root) return [];
@@ -236,6 +252,12 @@ class DocSheetController {
 
     if (indexed && needsRender(indexed) && !isFocusedInCard(indexed)) {
       this.renderLeaf(leaf, view, file, indexed, !prev || prev.path !== indexed.path);
+    } else if (indexed && indexed.type === "daily-log" && prev && !prev.promptOnly && prev.path === indexed.path && prev.raw === indexed.raw && prev.typeSig === curTypeSig(indexed) && prev.hosts.every(h => h.isConnected)) {
+      const nextCarrySig = carryoverSignature(this.p, indexed);
+      if (prev.carrySig !== nextCarrySig) {
+        prev.carrySig = nextCarrySig;
+        for (const syncFn of prev.syncers || []) syncFn(indexed);
+      }
     }
 
     const indexedTime = indexed?.updated ? Date.parse(indexed.updated) : 0;
@@ -293,7 +315,8 @@ class DocSheetController {
       syncers.push(this.buildCard(host, leaf, view, file, row, type, isCollapsed, syncers, cleanups, animate));
     }
 
-    this.leaves.set(leaf, { path: row.path, raw: row.raw, typeSig: sig, hosts, syncers, cleanups });
+    const carrySig = row.type === "daily-log" ? carryoverSignature(p, row) : "";
+    this.leaves.set(leaf, { path: row.path, raw: row.raw, typeSig: sig, carrySig, hosts, syncers, cleanups });
     p.syncStatusBar?.();
   }
 
@@ -436,15 +459,16 @@ class DocSheetController {
     const syncCtxQuick = rowObj => {
       ctxQuickWrap.empty();
       if (!isDaily) { ctxQuickWrap.hidden = true; return; }
-      const carryover = findCarryoverTasks ? findCarryoverTasks(p, rowObj) : [];
+      const carryInfo = findCarryoverInfo ? findCarryoverInfo(p, rowObj) : { source: null, tasks: [], allOpenKeys: [] };
+      const carryover = carryInfo.tasks;
       const hasNoise = detectLegacyTemplateNoise(rowObj?.raw || rowObj?.body || "").hasNoise;
       if (!carryover.length && !hasNoise) { ctxQuickWrap.hidden = true; return; }
       ctxQuickWrap.hidden = false;
       if (carryover.length) {
         const cBtn = ctxQuickWrap.createEl("button", {
           cls: "rs-doc-quick-pill",
-          attr: { type: "button", title: "이전 일지의 미완료 할 일 가져오기" },
-          text: `어제 할 일 +${carryover.length}`
+          attr: { type: "button", title: "최근 일지의 미완료 할 일 가져오기" },
+          text: `최근 미완료 +${carryover.length}`
         });
         cBtn.onclick = async () => {
           const payloads = carryover.map(t => ({ text: t.cleanText || t.rawText, priority: t.priority, due: t.due }));
@@ -459,7 +483,11 @@ class DocSheetController {
             added = Math.max(0, after - before);
             return prefix + nextBody;
           });
-          new Notice(added ? `이전 일지의 미완료 할 일 ${added}개를 가져왔습니다.` : "이미 모두 반영되어 있습니다.");
+          if (carryInfo.source) {
+            markCarryoverImported(rowObj.path, carryInfo.source.row.path, carryInfo.source.day, carryInfo.allOpenKeys);
+          }
+          this.refreshCarryover();
+          new Notice(added ? `최근 일지의 미완료 할 일 ${added}개를 가져왔습니다.` : "이미 모두 반영되어 있습니다.");
         };
       }
       if (hasNoise) {

@@ -565,13 +565,15 @@ module.exports = class Studio extends Plugin {
         .filter(r => r && r.type === "daily-log")
         .map(r => ({ row: r, day: r.fields?.day || (r.title || "").trim() || "" }))
         .filter(x => /^\d{4}-\d{2}-\d{2}$/.test(x.day) && x.day < curDay)
-        .sort((a, b) => b.day.localeCompare(a.day));
-      for (const cand of earlier) {
-        const open = extractTasks(cand.row.body || "", { includeDone: false });
-        if (open.length) {
-          yesterdayTasks = open;
-          break;
-        }
+        .sort((a, b) =>
+          b.day.localeCompare(a.day)
+          || String(b.row.updated || "").localeCompare(String(a.row.updated || ""))
+          || String(a.row.path || "").localeCompare(String(b.row.path || ""))
+        );
+      const latest = earlier[0];
+      if (latest) {
+        const open = extractTasks(latest.row.body || "", { includeDone: false });
+        if (open.length) yesterdayTasks = open;
       }
     }
     return renderNoteTemplate(rawTpl, {
@@ -940,6 +942,7 @@ module.exports = class Studio extends Plugin {
     for (const view of this.views) this.refreshView(view);
     for (const desk of this.desks) this.refreshView(desk,"refresh");
     this.syncStatusBar?.();
+    this.docSheet?.refreshCarryover?.();
   }
   mountBootVeil() {
     if (this.app?.workspace?.layoutReady !== false || typeof document === "undefined" || !document.body) return;
