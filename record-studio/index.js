@@ -962,10 +962,29 @@ module.exports = class Studio extends Plugin {
     this.bootVeil = veil;
     this.bootVeilFailsafe = setTimeout(() => this.dismissBootVeil(false, true), 20000);
   }
-  scheduleBootVeilDismiss() {
+  scheduleBootVeilDismiss(opts = {}) {
     if (typeof document === "undefined" || !document.body) return;
+    if (document.body.classList.contains("rs-boot-done") && !this.bootVeil) return;
+    const { settleMs = 650, toolbarCapMs = 2500, pollMs = 120 } = opts || {};
     const stillLoading = () => Boolean(document.querySelector?.(".status-bar-item.mod-loading"));
+    const layoutNotReady = () => this.app?.workspace?.layoutReady === false;
+    const hasExplodedToolbar = () => {
+      const bars = document.querySelectorAll?.("#editingToolbarModalBar, #editingToolbarPopoverBar");
+      if (!bars || !bars.length) return false;
+      for (const el of bars) {
+        const h = el.getBoundingClientRect?.().height || 0;
+        if (h > 80) return true;
+      }
+      return false;
+    };
     let started = false;
+    let loadingClearedAt = null;
+    const cancelSettle = () => {
+      if (this.bootVeilSettleTimer != null) {
+        clearTimeout(this.bootVeilSettleTimer);
+        this.bootVeilSettleTimer = null;
+      }
+    };
     const stopWatchers = () => {
       if (this.bootVeilObserver) {
         try { this.bootVeilObserver.disconnect(); } catch {}
@@ -975,8 +994,9 @@ module.exports = class Studio extends Plugin {
         clearInterval(this.bootVeilPoll);
         this.bootVeilPoll = null;
       }
+      cancelSettle();
     };
-    const finish = () => {
+    const commitDismiss = () => {
       if (started || this.stopped) return;
       started = true;
       stopWatchers();
@@ -984,40 +1004,61 @@ module.exports = class Studio extends Plugin {
         document.body.classList.add("rs-boot-done");
         return;
       }
-      const win = document.defaultView || window;
-      const run = () => {
-        this.bootVeilTimer = setTimeout(() => {
-          this.bootVeilTimer = null;
-          this.dismissBootVeil(false, true);
-        }, 240);
-      };
-      if (typeof win.requestAnimationFrame === "function") {
-        win.requestAnimationFrame(() => win.requestAnimationFrame(run));
+      const win = document.defaultView || (typeof window !== "undefined" ? window : null);
+      if (win && typeof win.requestAnimationFrame === "function") {
+        win.requestAnimationFrame(() => win.requestAnimationFrame(() => {
+          if (!this.stopped) this.dismissBootVeil(false, true);
+        }));
       } else {
-        run();
+        this.dismissBootVeil(false, true);
       }
     };
-    if (!stillLoading()) {
-      finish();
-      return;
-    }
+    const evaluate = () => {
+      if (started || this.stopped) return;
+      if (layoutNotReady() || stillLoading()) {
+        loadingClearedAt = null;
+        cancelSettle();
+        return;
+      }
+      if (loadingClearedAt == null) loadingClearedAt = Date.now();
+      if (hasExplodedToolbar() && (Date.now() - loadingClearedAt) < toolbarCapMs) {
+        cancelSettle();
+        return;
+      }
+      if (this.bootVeilSettleTimer == null) {
+        this.bootVeilSettleTimer = setTimeout(() => {
+          this.bootVeilSettleTimer = null;
+          if (started || this.stopped) return;
+          if (
+            layoutNotReady() ||
+            stillLoading() ||
+            (hasExplodedToolbar() && (Date.now() - (loadingClearedAt || 0)) < toolbarCapMs)
+          ) {
+            evaluate();
+            return;
+          }
+          commitDismiss();
+        }, settleMs);
+      }
+    };
     stopWatchers();
     const watchRoot = document.querySelector?.(".status-bar") || document.body;
     const MO = (document.defaultView && document.defaultView.MutationObserver) || (typeof MutationObserver !== "undefined" ? MutationObserver : null);
     if (MO && watchRoot) {
-      this.bootVeilObserver = new MO(() => {
-        if (!stillLoading()) finish();
-      });
+      this.bootVeilObserver = new MO(() => evaluate());
       this.bootVeilObserver.observe(watchRoot, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
     }
-    this.bootVeilPoll = setInterval(() => {
-      if (!stillLoading()) finish();
-    }, 150);
+    this.bootVeilPoll = setInterval(() => evaluate(), pollMs);
+    evaluate();
   }
   dismissBootVeil(immediate = false, markDone = false) {
     if (this.bootVeilFailsafe != null) {
       clearTimeout(this.bootVeilFailsafe);
       this.bootVeilFailsafe = null;
+    }
+    if (this.bootVeilSettleTimer != null) {
+      clearTimeout(this.bootVeilSettleTimer);
+      this.bootVeilSettleTimer = null;
     }
     if (this.bootVeilTimer != null) {
       clearTimeout(this.bootVeilTimer);
