@@ -102,6 +102,21 @@ function cachedRow(file, fm) {
       }
     }
     const row = validate({ type, title, body: '', fields, created, updated, starred, source, review, tags });
+    const extraLines = [];
+    for (const k of Object.keys(fm)) {
+      if (properties.has(k) || k === 'fields' || k === 'position') continue;
+      const v = fm[k];
+      if (Array.isArray(v)) {
+        extraLines.push(`${k}:`);
+        for (const item of v) extraLines.push(`  - ${formatYamlScalar(item == null ? '' : String(item))}`);
+      } else if (v && typeof v === 'object') {
+        extraLines.push(`${k}:`);
+        extraLines.push(`  # nested`);
+      } else {
+        extraLines.push(`${k}: ${formatYamlScalar(v == null ? '' : String(v))}`);
+      }
+    }
+    if (extraLines.length) row[extraHeader] = extraLines;
     row.path = file.path;
     row._partial = true;
     row[recordFile] = file;
@@ -144,6 +159,153 @@ function serialize(row) {
   text += keys.length ? 'fields:\n' : 'fields: {}\n';
   for (const key of keys) text += '  '+literal(key)+': '+literal(row.fields[key])+'\n';
   return text+'---\n'+row.body;
+}
+
+function unquoteYamlScalar(raw) {
+  const s = String(raw ?? '').trim();
+  if (s === '' || s === 'null' || s === '~') return '';
+  if (s.startsWith('"') && s.endsWith('"') && s.length >= 2) {
+    try { return String(JSON.parse(s)); } catch { return s.slice(1, -1); }
+  }
+  if (s.startsWith("'") && s.endsWith("'") && s.length >= 2) {
+    return s.slice(1, -1).replace(/''/g, "'");
+  }
+  return s;
+}
+
+function formatYamlScalar(val) {
+  const s = String(val ?? '');
+  if (s === '') return '';
+  const safePlain = s.trim() === s
+    && !/[\r\n\t\x00-\x1f\x7f]/.test(s)
+    && !/:(?:\s|$)/.test(s)
+    && !/\s#/.test(s)
+    && !/^[-?:,\[\]{}#&*!|>'"%@`]/.test(s)
+    && !/^(?:true|false|null|~|yes|no|on|off)$/i.test(s)
+    && !/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(s);
+  return safePlain ? s : literal(s);
+}
+
+function parseInlineYamlArray(raw) {
+  const inner = raw.trim().slice(1, -1).trim();
+  if (!inner) return [];
+  const items = [];
+  let cur = '', quote = null;
+  for (let i = 0; i < inner.length; i++) {
+    const ch = inner[i];
+    if (quote) {
+      cur += ch;
+      if (quote === '"' && ch === '\\' && i + 1 < inner.length) {
+        cur += inner[++i];
+      } else if (ch === quote) {
+        quote = null;
+      }
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+      cur += ch;
+    } else if (ch === ',') {
+      const val = unquoteYamlScalar(cur);
+      if (val !== '') items.push(val);
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  const last = unquoteYamlScalar(cur);
+  if (last !== '') items.push(last);
+  return items;
+}
+
+function parseExtraProps(lines) {
+  if (!Array.isArray(lines) || !lines.length) return [];
+  const entries = [];
+  let i = 0;
+  while (i < lines.length) {
+    const line = String(lines[i] ?? '');
+    if (!line.trim() || /^\s*#/.test(line)) {
+      entries.push({ kind: 'raw', key: '', rawLines: [line] });
+      i++;
+      continue;
+    }
+    const pair = /^([^:\s][^:\r\n]*):(.*)$/.exec(line);
+    if (!pair) {
+      entries.push({ kind: 'raw', key: '', rawLines: [line] });
+      i++;
+      continue;
+    }
+    const key = pair[1];
+    const rest = pair[2];
+    const rawLines = [line];
+    const cont = [];
+    i++;
+    while (i < lines.length && /^[ \t]/.test(String(lines[i] ?? ''))) {
+      const cLine = String(lines[i]);
+      rawLines.push(cLine);
+      cont.push(cLine);
+      i++;
+    }
+    if (cont.length) {
+      const nonBlank = cont.filter(l => l.trim() !== '');
+      const allListItems = rest.trim() === '' && nonBlank.length > 0 && nonBlank.every(l => /^\s*-\s+(.*)$/.test(l));
+      if (allListItems) {
+        const items = nonBlank.map(l => unquoteYamlScalar(l.replace(/^\s*-\s+/, '')));
+        entries.push({ kind: 'list', key, items, value: items.join(', '), rawLines });
+      } else {
+        entries.push({ kind: 'raw', key, rawLines });
+      }
+      continue;
+    }
+    const trimmedRest = rest.trim();
+    if (trimmedRest.startsWith('[') && trimmedRest.endsWith(']')) {
+      const items = parseInlineYamlArray(trimmedRest);
+      entries.push({ kind: 'list', key, items, value: items.join(', '), rawLines });
+    } else if (trimmedRest === '|' || trimmedRest === '>' || trimmedRest === '|-' || trimmedRest === '>-') {
+      entries.push({ kind: 'raw', key, rawLines });
+    } else {
+      entries.push({ kind: 'scalar', key, value: unquoteYamlScalar(rest), rawLines });
+    }
+  }
+  return entries;
+}
+
+function serializeExtraProps(entries) {
+  if (!Array.isArray(entries) || !entries.length) return [];
+  const out = [];
+  for (const entry of entries) {
+    if (!entry) continue;
+    if (!entry.dirty && Array.isArray(entry.rawLines)) {
+      out.push(...entry.rawLines);
+      continue;
+    }
+    if (entry.kind === 'raw') {
+      if (Array.isArray(entry.rawLines)) out.push(...entry.rawLines);
+      continue;
+    }
+    if (entry.kind === 'list') {
+      const items = Array.isArray(entry.items)
+        ? entry.items.map(x => String(x ?? '').trim()).filter(Boolean)
+        : [];
+      if (!items.length) {
+        out.push(`${entry.key}: []`);
+      } else {
+        out.push(`${entry.key}:`);
+        for (const item of items) out.push(`  - ${formatYamlScalar(item)}`);
+      }
+    } else {
+      const v = formatYamlScalar(entry.value ?? '');
+      out.push(v === '' ? `${entry.key}:` : `${entry.key}: ${v}`);
+    }
+  }
+  return out;
+}
+
+function isValidExtraPropKey(key) {
+  if (typeof key !== 'string') return false;
+  if (!key || key.trim() !== key) return false;
+  if (/[:\r\n]/.test(key)) return false;
+  if (/^[-#]/.test(key)) return false;
+  if (properties.has(key) || key === 'fields') return false;
+  return true;
 }
 
 const OPEN = /^\ufeff?---\r?\n/;
@@ -479,7 +641,12 @@ class RecordStore {
       const existing=prior?.raw===current ? prior : parse(current,path);
       if (!existing) throw new Error('Not a Record Studio note');
       data.created=existing.created;
-      if (existing[extraHeader]?.length) data[extraHeader]=[...existing[extraHeader]];
+      if (Object.prototype.hasOwnProperty.call(record, extraHeader)) {
+        const nextExtra = Array.isArray(record[extraHeader]) ? [...record[extraHeader]] : [];
+        if (nextExtra.length) data[extraHeader] = nextExtra;
+      } else if (existing[extraHeader]?.length) {
+        data[extraHeader]=[...existing[extraHeader]];
+      }
       data.path=path;
       data.raw=serialize(data);
       check();
@@ -514,4 +681,4 @@ class RecordStore {
   }
 }
 
-module.exports = { RecordStore, recordFile, extraHeader, FOLDER, parse, validPath, validate, METADATA, enqueue, whenIdle };
+module.exports = { RecordStore, recordFile, extraHeader, FOLDER, parse, validPath, validate, METADATA, enqueue, whenIdle, parseExtraProps, serializeExtraProps, isValidExtraPropKey };

@@ -4,7 +4,7 @@ const { layout } = require("./depth");
 const { isDetail } = require("./specialties");
 const { tags, presetFields, localDay } = require("./model");
 const { syncBodyFields, stripSummary, SUMMARY_START } = require("./doc-sync");
-const { validPath, extraHeader } = require("./store");
+const { validPath, extraHeader, parseExtraProps, serializeExtraProps, isValidExtraPropKey } = require("./store");
 const wellness = require("./wellness");
 const { clockField, readClock } = require("./clock");
 const { parseTaskStats, appendTaskToBody, detectLegacyTemplateNoise, cleanLegacyTemplateNoise, appendTasksToBody, extractTasks } = require("./task-utils");
@@ -561,6 +561,12 @@ class DocSheetController {
           void insertFormTemplate();
         }));
       }
+      if (typeof openPropsTray === "function") {
+        const propCount = parseExtraProps(currentRow[extraHeader] || []).filter(e => e.kind === "scalar" || e.kind === "list").length;
+        menu.addItem(i => i.setIcon("tags")
+          .setTitle(propCount > 0 ? "문서 속성 편집" : "문서 속성 추가")
+          .onClick(() => openPropsTray(propCount === 0)));
+      }
       menu.addSeparator();
       menu.addItem(i => i.setIcon("sliders-horizontal").setTitle("상세 편집 창 열기").onClick(() => { void openDetailModal(); }));
       menu.addItem(i => i.setIcon("layout-list").setTitle("양식 편집").onClick(() => {
@@ -772,6 +778,129 @@ class DocSheetController {
     const promptTray = bodyWrap.createDiv("rs-doc-prompt-tray");
     promptTray.hidden = true;
     let promptTrayOpen = false;
+    const propsTray = bodyWrap.createDiv("rs-doc-props-tray");
+    propsTray.hidden = true;
+    let propsTrayOpen = false;
+
+    const commitExtraProps = async (entries) => {
+      const nextLines = serializeExtraProps(entries);
+      await persist({ [extraHeader]: nextLines });
+    };
+
+    const renderPropsTray = () => {
+      const activeEl = propsTray.ownerDocument?.activeElement;
+      if (activeEl && propsTray.contains(activeEl)) return;
+      propsTray.empty();
+      const entries = parseExtraProps(currentRow[extraHeader] || []);
+      const editable = entries.filter(e => e.kind === "scalar" || e.kind === "list");
+      if (editable.length) {
+        const listEl = propsTray.createDiv("rs-doc-props-list");
+        for (const entry of editable) {
+          const rowEl = listEl.createDiv("rs-doc-prop-row");
+          rowEl.createSpan({ cls: "rs-doc-prop-key", text: entry.key, attr: { title: entry.key } });
+          const valInput = rowEl.createEl("input", {
+            cls: "rs-doc-prop-val",
+            attr: { type: "text", value: entry.value || "", "aria-label": entry.key }
+          });
+          const saveVal = () => {
+            const rawVal = valInput.value;
+            if (entry.kind === "list") {
+              entry.items = rawVal.split(",").map(s => s.trim()).filter(Boolean);
+              entry.value = entry.items.join(", ");
+            } else {
+              entry.value = rawVal;
+            }
+            entry.dirty = true;
+            void commitExtraProps(entries);
+          };
+          valInput.addEventListener("change", saveVal);
+          valInput.addEventListener("keydown", e => {
+            if (e.isComposing || e.keyCode === 229) return;
+            if (e.key === "Enter") {
+              e.preventDefault();
+              saveVal();
+              valInput.blur();
+            } else if (e.key === "Escape") {
+              e.preventDefault();
+              valInput.value = entry.value || "";
+              valInput.blur();
+            }
+          });
+          const delBtn = rowEl.createEl("button", {
+            cls: "rs-doc-prop-del",
+            attr: { type: "button", title: "속성 삭제", "aria-label": "속성 삭제" }
+          });
+          setIcon(delBtn, "x");
+          delBtn.onclick = () => {
+            const nextEntries = entries.filter(item => item !== entry);
+            void commitExtraProps(nextEntries);
+          };
+        }
+      }
+      const addRow = propsTray.createDiv("rs-doc-prop-add");
+      const keyIn = addRow.createEl("input", {
+        cls: "rs-doc-prop-key-in",
+        attr: { type: "text", placeholder: "속성 이름", "aria-label": "속성 이름" }
+      });
+      const valIn = addRow.createEl("input", {
+        cls: "rs-doc-prop-val-in",
+        attr: { type: "text", placeholder: "속성 값", "aria-label": "속성 값" }
+      });
+      const addBtn = addRow.createEl("button", {
+        cls: "rs-doc-prop-add-btn",
+        text: "추가",
+        attr: { type: "button" }
+      });
+      const submitAdd = () => {
+        const key = keyIn.value.trim();
+        const val = valIn.value.trim();
+        if (!key) {
+          keyIn.focus();
+          return;
+        }
+        if (["record-studio", "type", "title", "created", "updated", "starred", "source", "review", "tags", "fields"].includes(key)) {
+          new Notice("기록실 기본 항목은 상단 카드에서 편집하세요.");
+          keyIn.focus();
+          return;
+        }
+        if (!isValidExtraPropKey(key)) {
+          new Notice("사용할 수 없는 속성 이름입니다.");
+          keyIn.focus();
+          return;
+        }
+        const exists = entries.some(item => item.key && item.key.toLowerCase() === key.toLowerCase());
+        if (exists) {
+          new Notice("이미 있는 속성입니다.");
+          keyIn.focus();
+          return;
+        }
+        const isListKey = (key === "aliases" || key === "cssclasses") && val.includes(",");
+        const nextEntry = isListKey
+          ? { kind: "list", key, items: val.split(",").map(s => s.trim()).filter(Boolean), value: val, dirty: true }
+          : { kind: "scalar", key, value: val, dirty: true };
+        keyIn.value = "";
+        valIn.value = "";
+        void commitExtraProps([...entries, nextEntry]);
+      };
+      addBtn.onclick = submitAdd;
+      for (const inp of [keyIn, valIn]) {
+        inp.addEventListener("keydown", e => {
+          if (e.isComposing || e.keyCode === 229) return;
+          if (e.key === "Enter") {
+            e.preventDefault();
+            submitAdd();
+          }
+        });
+      }
+    };
+
+    var openPropsTray = (focusKeyInput = false) => {
+      propsTrayOpen = true;
+      propsTray.hidden = false;
+      renderPropsTray();
+      syncExtrasLayout();
+      if (focusKeyInput) propsTray.querySelector(".rs-doc-prop-key-in")?.focus?.();
+    };
 
     const isFieldPopulated = (key) => {
       const pair = inputs.find(([k]) => k === key);
@@ -877,6 +1006,24 @@ class DocSheetController {
         promptTrayOpen = false;
         promptTray.hidden = true;
       }
+
+      const editablePropCount = parseExtraProps(currentRow[extraHeader] || []).filter(e => e.kind === "scalar" || e.kind === "list").length;
+      const propsBtn = chipBar.createEl("button", {
+        cls: editablePropCount > 0 ? "rs-doc-add-chip rs-doc-props-toggle" : "rs-doc-add-chip rs-doc-props-toggle",
+        text: editablePropCount > 0 ? `문서 속성 (${editablePropCount})` : "+ 문서 속성",
+        attr: { type: "button", "aria-expanded": String(propsTrayOpen) }
+      });
+      propsBtn.onclick = () => {
+        propsTrayOpen = !propsTrayOpen;
+        propsBtn.setAttribute("aria-expanded", String(propsTrayOpen));
+        propsTray.hidden = !propsTrayOpen;
+        if (propsTrayOpen) {
+          renderPropsTray();
+          if (editablePropCount === 0) propsTray.querySelector(".rs-doc-prop-key-in")?.focus?.();
+        }
+      };
+      propsTray.hidden = !propsTrayOpen;
+      if (propsTrayOpen) renderPropsTray();
 
       const hasBodyTemplate = Boolean(effectiveBodyTemplate(type));
       const cleanBody = stripSummary(typeof currentRow.body === "string" ? currentRow.body : "").trim();
@@ -993,6 +1140,11 @@ class DocSheetController {
         tags: tags(tagInput.value),
         review: reviewInput.value
       };
+      if (Object.prototype.hasOwnProperty.call(patch, extraHeader)) {
+        nextRow[extraHeader] = Array.isArray(patch[extraHeader]) ? [...patch[extraHeader]] : [];
+      } else if (Object.prototype.hasOwnProperty.call(currentRow, extraHeader)) {
+        nextRow[extraHeader] = Array.isArray(currentRow[extraHeader]) ? [...currentRow[extraHeader]] : [];
+      }
       const shouldReflect = (nextForm.writing || nextType === "daily-log")
         ? (skipAutoReflect ? reflectOn : Boolean(typeof nextRow.body === "string" && nextRow.body.includes(SUMMARY_START)))
         : (p.prefs.autoReflect !== false);
@@ -1037,6 +1189,9 @@ class DocSheetController {
             this.savingPaths.delete(path);
             this.renderLeaf(leaf, view, file, saved);
             return;
+          }
+          if (Object.prototype.hasOwnProperty.call(patch, extraHeader)) {
+            syncExtrasLayout();
           }
           setTimeout(() => { if (status.isConnected && status.textContent === savedMsg) status.textContent = ""; }, 2200);
         } catch (e) {
@@ -1115,12 +1270,12 @@ class DocSheetController {
     });
 
     bodyWrap.addEventListener("input", e => {
-      if (e.target === taskAddInput || e.target?.closest?.(".rs-tp")) return;
+      if (e.target === taskAddInput || e.target?.closest?.(".rs-tp, .rs-doc-props-tray")) return;
       updateMetric();
       schedule();
     });
     bodyWrap.addEventListener("change", e => {
-      if (e.target === taskAddInput || e.target?.closest?.(".rs-tp")) return;
+      if (e.target === taskAddInput || e.target?.closest?.(".rs-tp, .rs-doc-props-tray")) return;
       syncExtrasLayout();
       updateMetric();
       dirty = true;
@@ -1133,7 +1288,7 @@ class DocSheetController {
     });
     bodyWrap.addEventListener("keydown", e => {
       if (e.isComposing || e.keyCode === 229) return;
-      if (e.target?.closest?.(".rs-tp")) return;
+      if (e.target?.closest?.(".rs-tp, .rs-doc-props-tray")) return;
       const target = e.target;
       if (e.key === "Escape") {
         e.preventDefault();

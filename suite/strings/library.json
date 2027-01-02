@@ -1351,5 +1351,16 @@
   "최근 미완료 가져오기 (": "Import recent open (",
   "최근 일지의 미완료 할 일 ": "Imported ",
   "최근 일지의 미완료 할 일 가져오기": "Import open tasks from recent daily note",
-  "최근 미완료 +": "Recent open +"
+  "최근 미완료 +": "Recent open +",
+  "문서 속성 (": "Properties (",
+  "+ 문서 속성": "+ Property",
+  "속성 이름": "Property name",
+  "속성 값": "Property value",
+  "속성 삭제": "Remove property",
+  "추가": "Add",
+  "기록실 기본 항목은 상단 카드에서 편집하세요.": "Edit built-in Record Studio fields in the card above.",
+  "사용할 수 없는 속성 이름입니다.": "Invalid property name.",
+  "이미 있는 속성입니다.": "That property already exists.",
+  "문서 속성 편집": "Edit document properties",
+  "문서 속성 추가": "Add document property"
 }
