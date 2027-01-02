@@ -937,28 +937,43 @@ module.exports = class Studio extends Plugin {
     const hasLoadingStatus = Boolean(document.querySelector?.(".status-bar-item.mod-loading"));
     if (this.app?.workspace?.layoutReady !== false && !hasLoadingStatus) return;
     if (this.bootVeil) return;
-    document.body.classList.add("rs-booting");
     const veil = document.createElement("div");
     veil.className = "rs-boot-veil";
     veil.setAttribute("role", "status");
     veil.setAttribute("aria-live", "polite");
     veil.setAttribute("aria-busy", "true");
+    if (veil.style) {
+      veil.style.cssText = "position:fixed;top:var(--header-height,40px);left:0;right:0;bottom:0;z-index:99990;display:flex;align-items:center;justify-content:center;background:var(--background-primary,#1e1e2e);opacity:1;transition:opacity 220ms ease-out;pointer-events:all;";
+    }
     const card = document.createElement("div");
     card.className = "rs-boot-card";
+    if (card.style) {
+      card.style.cssText = "display:flex;flex-direction:column;align-items:center;gap:10px;padding:24px 28px;text-align:center;";
+    }
     const spinner = document.createElement("div");
     spinner.className = "rs-boot-spinner";
     spinner.setAttribute("aria-hidden", "true");
+    if (spinner.style) {
+      spinner.style.cssText = "width:26px;height:26px;border-radius:50%;border:2px solid rgba(255,255,255,0.14);border-top-color:var(--interactive-accent,#8b5df6);";
+    }
     const title = document.createElement("div");
     title.className = "rs-boot-title";
     title.textContent = "작업 공간을 준비하는 중...";
+    if (title.style) {
+      title.style.cssText = "font-size:14px;font-weight:600;color:var(--text-normal,#cdd6f4);letter-spacing:-0.01em;";
+    }
     const sub = document.createElement("div");
     sub.className = "rs-boot-sub";
     sub.textContent = "기록과 편집기를 불러오고 있습니다";
+    if (sub.style) {
+      sub.style.cssText = "font-size:12px;color:var(--text-muted,#9aa0b4);";
+    }
     card.appendChild(spinner);
     card.appendChild(title);
     card.appendChild(sub);
     veil.appendChild(card);
     document.body.appendChild(veil);
+    document.body.classList.add("rs-booting");
     this.bootVeil = veil;
     this.bootVeilFailsafe = setTimeout(() => this.dismissBootVeil(false, true), 20000);
   }
@@ -1089,6 +1104,10 @@ module.exports = class Studio extends Plugin {
       return;
     }
     veil.classList?.add("is-leaving");
+    if (veil.style) {
+      veil.style.opacity = "0";
+      veil.style.pointerEvents = "none";
+    }
     this.bootVeilRemoveTimer = setTimeout(() => {
       this.bootVeil?.remove?.();
       this.bootVeil = null;
