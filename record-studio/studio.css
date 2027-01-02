@@ -2892,9 +2892,27 @@ button.rs-tp-more:hover {
 
 /* Cold-boot loading veil and editing-toolbar flash guard */
 body.rs-booting #editingToolbarModalBar,
-body.rs-booting #editingToolbarPopoverBar {
+body.rs-booting #editingToolbarPopoverBar,
+body:not(.rs-boot-done):has(.status-bar-item.mod-loading) #editingToolbarModalBar,
+body:not(.rs-boot-done):has(.status-bar-item.mod-loading) #editingToolbarPopoverBar {
+  display: none !important;
   visibility: hidden !important;
   pointer-events: none !important;
+}
+body:not(.rs-boot-done):has(.status-bar-item.mod-loading) .workspace {
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+body:not(.rs-boot-done):not(.rs-booting):has(.status-bar-item.mod-loading)::before {
+  content: "";
+  position: fixed;
+  top: var(--header-height, 40px);
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 9998;
+  background: var(--background-primary);
+  pointer-events: all;
 }
 .rs-boot-veil {
   position: fixed;

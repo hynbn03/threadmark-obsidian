@@ -238,24 +238,11 @@ module.exports = class Studio extends Plugin {
         this.timer=setTimeout(()=>this.reload(),32);
     };
     for (const event of ["create","delete","modify","rename"]) this.registerEvent(this.app.vault.on(event,(file,old)=>handle(event,file,old)));
-    this.register(()=>{clearTimeout(this.timer);this.cancelHydration();this.dismissBootVeil(true);this.stopped=true;});
+    this.register(()=>{clearTimeout(this.timer);this.cancelHydration();this.dismissBootVeil(true,false);this.stopped=true;});
     // Hydrate instantly from metadataCache (0 disk I/O), then backfill full snapshots in chunks.
     this.app.workspace.onLayoutReady(()=>{
       if(this.stopped) return;
-      if(this.bootVeil) {
-        const win = (typeof document !== "undefined" && document.defaultView) || window;
-        const finish = () => {
-          this.bootVeilTimer = setTimeout(() => {
-            this.bootVeilTimer = null;
-            this.dismissBootVeil(false);
-          }, 220);
-        };
-        if (typeof win.requestAnimationFrame === "function") {
-          win.requestAnimationFrame(() => win.requestAnimationFrame(finish));
-        } else {
-          finish();
-        }
-      }
+      this.scheduleBootVeilDismiss();
       if(!this.ready && !this.loading && !this.failed) {
         const cached=typeof this.store.listCached==="function" ? this.store.listCached() : [];
         if(cached.length) {
@@ -945,7 +932,10 @@ module.exports = class Studio extends Plugin {
     this.docSheet?.refreshCarryover?.();
   }
   mountBootVeil() {
-    if (this.app?.workspace?.layoutReady !== false || typeof document === "undefined" || !document.body) return;
+    if (typeof document === "undefined" || !document.body) return;
+    if (document.body.classList.contains("rs-boot-done")) return;
+    const hasLoadingStatus = Boolean(document.querySelector?.(".status-bar-item.mod-loading"));
+    if (this.app?.workspace?.layoutReady !== false && !hasLoadingStatus) return;
     if (this.bootVeil) return;
     document.body.classList.add("rs-booting");
     const veil = document.createElement("div");
@@ -970,9 +960,61 @@ module.exports = class Studio extends Plugin {
     veil.appendChild(card);
     document.body.appendChild(veil);
     this.bootVeil = veil;
-    this.bootVeilFailsafe = setTimeout(() => this.dismissBootVeil(false), 6000);
+    this.bootVeilFailsafe = setTimeout(() => this.dismissBootVeil(false, true), 20000);
   }
-  dismissBootVeil(immediate = false) {
+  scheduleBootVeilDismiss() {
+    if (typeof document === "undefined" || !document.body) return;
+    const stillLoading = () => Boolean(document.querySelector?.(".status-bar-item.mod-loading"));
+    let started = false;
+    const stopWatchers = () => {
+      if (this.bootVeilObserver) {
+        try { this.bootVeilObserver.disconnect(); } catch {}
+        this.bootVeilObserver = null;
+      }
+      if (this.bootVeilPoll != null) {
+        clearInterval(this.bootVeilPoll);
+        this.bootVeilPoll = null;
+      }
+    };
+    const finish = () => {
+      if (started || this.stopped) return;
+      started = true;
+      stopWatchers();
+      if (!this.bootVeil) {
+        document.body.classList.add("rs-boot-done");
+        return;
+      }
+      const win = document.defaultView || window;
+      const run = () => {
+        this.bootVeilTimer = setTimeout(() => {
+          this.bootVeilTimer = null;
+          this.dismissBootVeil(false, true);
+        }, 240);
+      };
+      if (typeof win.requestAnimationFrame === "function") {
+        win.requestAnimationFrame(() => win.requestAnimationFrame(run));
+      } else {
+        run();
+      }
+    };
+    if (!stillLoading()) {
+      finish();
+      return;
+    }
+    stopWatchers();
+    const watchRoot = document.querySelector?.(".status-bar") || document.body;
+    const MO = (document.defaultView && document.defaultView.MutationObserver) || (typeof MutationObserver !== "undefined" ? MutationObserver : null);
+    if (MO && watchRoot) {
+      this.bootVeilObserver = new MO(() => {
+        if (!stillLoading()) finish();
+      });
+      this.bootVeilObserver.observe(watchRoot, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
+    }
+    this.bootVeilPoll = setInterval(() => {
+      if (!stillLoading()) finish();
+    }, 150);
+  }
+  dismissBootVeil(immediate = false, markDone = false) {
     if (this.bootVeilFailsafe != null) {
       clearTimeout(this.bootVeilFailsafe);
       this.bootVeilFailsafe = null;
@@ -985,8 +1027,19 @@ module.exports = class Studio extends Plugin {
       clearTimeout(this.bootVeilRemoveTimer);
       this.bootVeilRemoveTimer = null;
     }
+    if (this.bootVeilObserver) {
+      try { this.bootVeilObserver.disconnect(); } catch {}
+      this.bootVeilObserver = null;
+    }
+    if (this.bootVeilPoll != null) {
+      clearInterval(this.bootVeilPoll);
+      this.bootVeilPoll = null;
+    }
     const body = typeof document !== "undefined" ? document.body : null;
-    if (body) body.classList.remove("rs-booting");
+    if (body) {
+      if (markDone) body.classList.add("rs-boot-done");
+      body.classList.remove("rs-booting");
+    }
     const veil = this.bootVeil;
     if (!veil) return;
     if (immediate) {
