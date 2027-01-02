@@ -154,7 +154,8 @@ class Explorer extends ItemView {
     root.empty();
     root.addClass("rs-view", "rs-explorer");
     this.p.views.add(this);
-    this.p.reload();
+    if (this.p.ensureLoaded) this.p.ensureLoaded();
+    else this.p.reload();
     const hub = root.createDiv("rs-ex-hub");
     const header = strip(hub, "rs-header");
     this.backButton = control(header, "back", "arrow-left", "뒤로", () => this.back());

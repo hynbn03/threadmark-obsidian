@@ -192,6 +192,7 @@ class DocSheetController {
   }
 
   refreshAll() {
+    if (this.p.app?.workspace?.layoutReady === false) return;
     this.p.app.workspace.iterateAllLeaves?.(leaf => {
       if (leaf?.view?.getViewType?.() === "markdown") void this.syncLeaf(leaf);
     });

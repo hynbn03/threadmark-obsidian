@@ -325,7 +325,8 @@ class Library extends ItemView {
     this.query.onkeydown=this.results.onkeydown=e=>this.navigate(e);
     this.results.onscroll=()=>{this.scrolled=this.results.scrollTop>0;};
     this.draw();
-    void p.reload();
+    if (p.ensureLoaded) p.ensureLoaded();
+    else void p.reload();
   }
   rowByPath(path) {
     if (!path) return null;

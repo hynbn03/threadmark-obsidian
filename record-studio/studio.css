@@ -2889,3 +2889,76 @@ button.rs-tp-more:hover {
     opacity: 0.65;
   }
 }
+
+/* Cold-boot loading veil and editing-toolbar flash guard */
+body.rs-booting #editingToolbarModalBar,
+body.rs-booting #editingToolbarPopoverBar {
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+.rs-boot-veil {
+  position: fixed;
+  top: var(--header-height, 40px);
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--background-primary);
+  opacity: 1;
+  transition: opacity 220ms ease-out;
+  pointer-events: all;
+}
+.rs-boot-veil.is-leaving {
+  opacity: 0;
+  pointer-events: none;
+}
+.rs-boot-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 24px 28px;
+  text-align: center;
+}
+.rs-boot-spinner {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--text-normal) 14%, transparent);
+  border-top-color: var(--interactive-accent);
+  animation: rs-boot-spin 780ms linear infinite;
+}
+.rs-boot-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-normal);
+  letter-spacing: -0.01em;
+}
+.rs-boot-sub {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+@keyframes rs-boot-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rs-boot-veil {
+    transition: none;
+  }
+  .rs-boot-spinner {
+    animation: none;
+    opacity: 0.7;
+  }
+}
+body[data-rs-motion="off"] .rs-boot-veil {
+  transition: none;
+}
+body[data-rs-motion="off"] .rs-boot-spinner {
+  animation: none;
+  opacity: 0.7;
+}

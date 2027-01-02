@@ -18,6 +18,7 @@ const builtinById=new Map(builtins.map(t=>[t.id,t]));
 
 module.exports = class Studio extends Plugin {
   async onload() {
+    this.mountBootVeil();
     this.builtins = builtins;
     this.builtinById = builtinById;
     this.views = new Set();
@@ -237,10 +238,24 @@ module.exports = class Studio extends Plugin {
         this.timer=setTimeout(()=>this.reload(),32);
     };
     for (const event of ["create","delete","modify","rename"]) this.registerEvent(this.app.vault.on(event,(file,old)=>handle(event,file,old)));
-    this.register(()=>{clearTimeout(this.timer);this.cancelHydration();this.stopped=true;});
+    this.register(()=>{clearTimeout(this.timer);this.cancelHydration();this.dismissBootVeil(true);this.stopped=true;});
     // Hydrate instantly from metadataCache (0 disk I/O), then backfill full snapshots in chunks.
     this.app.workspace.onLayoutReady(()=>{
       if(this.stopped) return;
+      if(this.bootVeil) {
+        const win = (typeof document !== "undefined" && document.defaultView) || window;
+        const finish = () => {
+          this.bootVeilTimer = setTimeout(() => {
+            this.bootVeilTimer = null;
+            this.dismissBootVeil(false);
+          }, 220);
+        };
+        if (typeof win.requestAnimationFrame === "function") {
+          win.requestAnimationFrame(() => win.requestAnimationFrame(finish));
+        } else {
+          finish();
+        }
+      }
       if(!this.ready && !this.loading && !this.failed) {
         const cached=typeof this.store.listCached==="function" ? this.store.listCached() : [];
         if(cached.length) {
@@ -249,6 +264,22 @@ module.exports = class Studio extends Plugin {
           this.redraw();
           this.docSheet?.refreshAll();
           this.scheduleHydration();
+          return;
+        }
+        if(this.views.size > 0) {
+          if(window.requestIdleCallback) {
+            const id=window.requestIdleCallback(()=>{
+              if(this.stopped || this.loading || this.ready || this.failed) return;
+              void this.reload();
+            });
+            this.register(()=>window.cancelIdleCallback(id));
+          } else {
+            const id=setTimeout(()=>{
+              if(this.stopped || this.loading || this.ready || this.failed) return;
+              void this.reload();
+            },120);
+            this.register(()=>clearTimeout(id));
+          }
           return;
         }
         if(window.requestIdleCallback) {
@@ -294,7 +325,7 @@ module.exports = class Studio extends Plugin {
         this.hydrationTimer=setTimeout(run,16);
       }
     };
-    this.hydrationTimer=setTimeout(kick,450);
+    this.hydrationTimer=setTimeout(kick,650);
   }
   cancelHydration() {
     if(this.hydrationIdleId!=null && typeof window!=="undefined" && typeof window.cancelIdleCallback==="function") {
@@ -909,6 +940,77 @@ module.exports = class Studio extends Plugin {
     for (const view of this.views) this.refreshView(view);
     for (const desk of this.desks) this.refreshView(desk,"refresh");
     this.syncStatusBar?.();
+  }
+  mountBootVeil() {
+    if (this.app?.workspace?.layoutReady !== false || typeof document === "undefined" || !document.body) return;
+    if (this.bootVeil) return;
+    document.body.classList.add("rs-booting");
+    const veil = document.createElement("div");
+    veil.className = "rs-boot-veil";
+    veil.setAttribute("role", "status");
+    veil.setAttribute("aria-live", "polite");
+    veil.setAttribute("aria-busy", "true");
+    const card = document.createElement("div");
+    card.className = "rs-boot-card";
+    const spinner = document.createElement("div");
+    spinner.className = "rs-boot-spinner";
+    spinner.setAttribute("aria-hidden", "true");
+    const title = document.createElement("div");
+    title.className = "rs-boot-title";
+    title.textContent = "작업 공간을 준비하는 중...";
+    const sub = document.createElement("div");
+    sub.className = "rs-boot-sub";
+    sub.textContent = "기록과 편집기를 불러오고 있습니다";
+    card.appendChild(spinner);
+    card.appendChild(title);
+    card.appendChild(sub);
+    veil.appendChild(card);
+    document.body.appendChild(veil);
+    this.bootVeil = veil;
+    this.bootVeilFailsafe = setTimeout(() => this.dismissBootVeil(false), 6000);
+  }
+  dismissBootVeil(immediate = false) {
+    if (this.bootVeilFailsafe != null) {
+      clearTimeout(this.bootVeilFailsafe);
+      this.bootVeilFailsafe = null;
+    }
+    if (this.bootVeilTimer != null) {
+      clearTimeout(this.bootVeilTimer);
+      this.bootVeilTimer = null;
+    }
+    if (this.bootVeilRemoveTimer != null) {
+      clearTimeout(this.bootVeilRemoveTimer);
+      this.bootVeilRemoveTimer = null;
+    }
+    const body = typeof document !== "undefined" ? document.body : null;
+    if (body) body.classList.remove("rs-booting");
+    const veil = this.bootVeil;
+    if (!veil) return;
+    if (immediate) {
+      veil.remove?.();
+      this.bootVeil = null;
+      return;
+    }
+    veil.classList?.add("is-leaving");
+    this.bootVeilRemoveTimer = setTimeout(() => {
+      this.bootVeil?.remove?.();
+      this.bootVeil = null;
+      this.bootVeilRemoveTimer = null;
+    }, 240);
+  }
+  ensureLoaded() {
+    if (this.stopped || this.ready || this.loading || this.failed) return;
+    if (this.app?.workspace?.layoutReady === false) return;
+    const cached = typeof this.store?.listCached === "function" ? this.store.listCached() : [];
+    if (cached.length) {
+      this.indexRows(cached);
+      this.ready = true;
+      this.redraw();
+      this.docSheet?.refreshAll();
+      this.scheduleHydration();
+      return;
+    }
+    void this.reload();
   }
   reload() {
     clearTimeout(this.timer);

@@ -1345,5 +1345,7 @@
   "오래된 템플릿 코드 정리": "Clean legacy template code",
   "템플릿 정리": "Clean template",
   "기록실을 불러오는 중": "Loading Record Studio",
-  "기록실을 불러오는 중…": "Loading Record Studio…"
+  "기록실을 불러오는 중…": "Loading Record Studio…",
+  "작업 공간을 준비하는 중...": "Preparing workspace...",
+  "기록과 편집기를 불러오고 있습니다": "Loading your records and editor"
 }
