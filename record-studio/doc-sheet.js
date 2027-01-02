@@ -2,7 +2,7 @@ const { Notice, Menu, setIcon } = require("obsidian");
 const { action, badge, field, syncPillSelect, strip } = require("./ui");
 const { layout } = require("./depth");
 const { isDetail } = require("./specialties");
-const { tags, presetFields, localDay } = require("./model");
+const { tags, presetFields, localDay, initialFilter } = require("./model");
 const { syncBodyFields, stripSummary, SUMMARY_START } = require("./doc-sync");
 const { validPath, extraHeader, parseExtraProps, serializeExtraProps, isValidExtraPropKey } = require("./store");
 const wellness = require("./wellness");
@@ -392,13 +392,7 @@ class DocSheetController {
 
     const dirPath = currentRow.path.includes("/") ? currentRow.path.slice(0, currentRow.path.lastIndexOf("/")) : "/";
     const folderName = dirPath === "/" ? "/" : dirPath.split("/").pop();
-    const folderBtn = top.createEl("button", {
-      cls: "rs-doc-folder",
-      attr: { type: "button", title: "폴더 이동: " + dirPath, "aria-label": "폴더 이동: " + dirPath }
-    });
-    setIcon(folderBtn.createSpan({ cls: "rs-doc-folder-icon", attr: { "aria-hidden": "true" } }), "folder");
-    const folderLabel = folderBtn.createSpan({ cls: "rs-doc-folder-name", text: folderName });
-    folderBtn.onclick = () => {
+    const openFolderPicker = () => {
       new (require("./explorer").FolderPicker)(p.app, async chosen => {
         const curDir = currentRow.path.includes("/") ? currentRow.path.slice(0, currentRow.path.lastIndexOf("/")) : "/";
         if (chosen === curDir) return;
@@ -406,10 +400,6 @@ class DocSheetController {
         try {
           const moved = await p.moveRecord(currentRow, chosen);
           if (moved && typeof moved === "object" && moved.path) currentRow = moved;
-          const nextDir = currentRow.path.includes("/") ? currentRow.path.slice(0, currentRow.path.lastIndexOf("/")) : "/";
-          const nextName = nextDir === "/" ? "/" : nextDir.split("/").pop();
-          folderLabel.textContent = nextName;
-          folderBtn.title = folderBtn.ariaLabel = "폴더 이동: " + nextDir;
           new Notice("폴더를 이동했습니다.");
         } catch (e) {
           new Notice(e.message);
@@ -417,98 +407,52 @@ class DocSheetController {
       }).open();
     };
 
-    const taskPill = top.createSpan({ cls: "rs-doc-tasks", attr: { title: "할 일 보드 열기/닫기" } });
-    const taskPillText = taskPill.createSpan({ cls: "rs-doc-tasks-text" });
-    const taskBar = taskPill.createSpan({ cls: "rs-doc-tasks-bar" });
+    const taskChip = top.createEl("button", {
+      cls: "rs-doc-task-chip",
+      attr: { type: "button", title: "할 일 보드 열기/닫기", "aria-label": "할 일 보드 열기/닫기", "aria-pressed": "false" }
+    });
+    setIcon(taskChip.createSpan({ cls: "rs-doc-task-chip-icon", attr: { "aria-hidden": "true" } }), "check-square");
+    const taskPillText = taskChip.createSpan({ cls: "rs-doc-tasks-text" });
+    const taskBar = taskChip.createSpan({ cls: "rs-doc-tasks-bar" });
     const taskBarFill = taskBar.createSpan({ cls: "rs-doc-tasks-fill" });
 
     let noteTaskPanel = null;
     let taskAddRow = null;
     let taskAddInput = null;
+    const syncTaskChipState = () => {
+      const open = Boolean(noteTaskPanel?.isOpen?.());
+      taskChip.setAttribute("aria-pressed", String(open));
+      taskChip.toggleClass("is-open", open);
+    };
     const syncTaskPill = (bodyStr) => {
       const stats = parseTaskStats(typeof bodyStr === "string" ? bodyStr : "");
+      const show = stats.total > 0 || isDaily;
+      taskChip.hidden = !show;
       if (stats.total > 0) {
-        taskPill.hidden = false;
         taskPillText.textContent = `할 일 ${stats.done}/${stats.total}`;
-        taskPill.toggleClass("is-done", stats.done === stats.total);
+        taskChip.toggleClass("is-done", stats.done === stats.total);
+        taskBar.hidden = false;
         taskBarFill.style.width = `${Math.round((stats.done / stats.total) * 100)}%`;
       } else {
-        taskPill.hidden = true;
+        taskPillText.textContent = "할 일";
+        taskChip.removeClass("is-done");
+        taskBar.hidden = true;
       }
+      syncTaskChipState();
       return stats;
     };
-    const initialTaskStats = syncTaskPill(currentRow.body);
-    taskPill.addEventListener("click", () => {
-      if (noteTaskPanel) noteTaskPanel.toggleOpen();
-    });
-
-    let taskAddBtn = null;
-    if (initialTaskStats.total > 0 || isDaily) {
-      taskAddBtn = top.createEl("button", {
-        cls: "rs-doc-task-btn",
-        attr: { type: "button", title: "할 일 보드 열기/닫기", "aria-label": "할 일 보드 열기/닫기" }
-      });
-      setIcon(taskAddBtn.createSpan({ attr: { "aria-hidden": "true" } }), "check-square");
-      taskAddBtn.createSpan({ text: "할 일" });
-      taskAddBtn.onclick = () => {
-        if (noteTaskPanel) noteTaskPanel.toggleOpen();
-      };
-    }
-
-    const ctxQuickWrap = top.createDiv("rs-doc-ctx-quick");
-    const syncCtxQuick = rowObj => {
-      ctxQuickWrap.empty();
-      if (!isDaily) { ctxQuickWrap.hidden = true; return; }
-      const carryInfo = findCarryoverInfo ? findCarryoverInfo(p, rowObj) : { source: null, tasks: [], allOpenKeys: [] };
-      const carryover = carryInfo.tasks;
-      const hasNoise = detectLegacyTemplateNoise(rowObj?.raw || rowObj?.body || "").hasNoise;
-      if (!carryover.length && !hasNoise) { ctxQuickWrap.hidden = true; return; }
-      ctxQuickWrap.hidden = false;
-      if (carryover.length) {
-        const cBtn = ctxQuickWrap.createEl("button", {
-          cls: "rs-doc-quick-pill",
-          attr: { type: "button", title: "최근 일지의 미완료 할 일 가져오기" },
-          text: `최근 미완료 +${carryover.length}`
-        });
-        cBtn.onclick = async () => {
-          const payloads = carryover.map(t => ({ text: t.cleanText || t.rawText, priority: t.priority, due: t.due }));
-          let added = 0;
-          await mutateFile(raw => {
-            const m = /^(\ufeff?---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$))/.exec(raw);
-            const prefix = m ? m[1] : "";
-            const content = m ? raw.slice(m[1].length) : raw;
-            const before = extractTasks(content, { includeDone: true }).length;
-            const nextBody = appendTasksToBody(content, payloads, { dedupe: true });
-            const after = extractTasks(nextBody, { includeDone: true }).length;
-            added = Math.max(0, after - before);
-            return prefix + nextBody;
-          });
-          if (carryInfo.source) {
-            markCarryoverImported(rowObj.path, carryInfo.source.row.path, carryInfo.source.day, carryInfo.allOpenKeys);
-          }
-          this.refreshCarryover();
-          new Notice(added ? `최근 일지의 미완료 할 일 ${added}개를 가져왔습니다.` : "이미 모두 반영되어 있습니다.");
-        };
-      }
-      if (hasNoise) {
-        const clBtn = ctxQuickWrap.createEl("button", {
-          cls: "rs-doc-quick-pill is-clean",
-          attr: { type: "button", title: "오래된 템플릿 코드 정리" },
-          text: "템플릿 정리"
-        });
-        clBtn.onclick = async () => {
-          let cleaned = false;
-          await mutateFile(raw => {
-            const next = cleanLegacyTemplateNoise(raw);
-            if (next === raw) return raw;
-            cleaned = true;
-            return next;
-          });
-          new Notice(cleaned ? "오래된 템플릿 코드를 정리했습니다." : "정리할 템플릿 코드가 없습니다.");
-        };
+    syncTaskPill(currentRow.body);
+    taskChip.onclick = () => {
+      if (noteTaskPanel) {
+        noteTaskPanel.toggleOpen();
+        syncTaskChipState();
       }
     };
-    syncCtxQuick(currentRow);
+    const taskAddBtn = null;
+
+    const syncCtxQuick = () => {
+      syncExtrasLayout?.();
+    };
 
     const status = top.createSpan({ cls: "rs-doc-status", attr: { role: "status" } });
 
@@ -547,6 +491,9 @@ class DocSheetController {
     const moreBtn = action(tools, "more-horizontal", "더 보기", e => {
       const menu = new Menu();
       const sameCount = p.typeCounts?.().get(type.id) || 0;
+      const curDir = currentRow.path.includes("/") ? currentRow.path.slice(0, currentRow.path.lastIndexOf("/")) : "/";
+      const curDirName = curDir === "/" ? "/" : curDir.split("/").pop();
+      menu.addItem(i => i.setIcon("folder-input").setTitle(`폴더 이동 · ${curDirName}`).onClick(() => openFolderPicker()));
       menu.addItem(i => i.setIcon("library").setTitle(`같은 양식 노트 보기 (${sameCount})`).onClick(() => p.open(null, type.id)));
       menu.addItem(i => i.setIcon(reflectOn ? "check" : "file-check-2")
         .setTitle(reflectOn ? "본문 요약 반영 켜짐" : "본문 요약 반영")
@@ -554,6 +501,7 @@ class DocSheetController {
       if (noteTaskPanel) {
         menu.addItem(i => i.setIcon("check-square").setTitle(noteTaskPanel.isOpen() ? "할 일 보드 닫기" : "할 일 보드 열기").onClick(() => {
           noteTaskPanel.toggleOpen();
+          syncTaskChipState();
         }));
       }
       if (effectiveBodyTemplate(type)) {
@@ -743,14 +691,123 @@ class DocSheetController {
     const extrasGrid = allExtraDefs.length ? renderGroup(bodyWrap, allExtraDefs, "rs-doc-extras-grid") : null;
 
     const metaRow = bodyWrap.createDiv("rs-doc-meta");
-    const tagInput = field(metaRow, { label: "태그", placeholder: "쉼표 또는 공백으로 구분" }, (currentRow.tags || []).join(", "));
-    const tagWrap = tagInput.parentElement;
+    let currentTags = [...(currentRow.tags || [])];
+    const tagWrap = metaRow.createDiv("rs-field rs-field-tags");
+    tagWrap.createSpan({ text: "태그" });
+    const tagEditor = tagWrap.createDiv("rs-tag-editor");
+    const tagList = tagEditor.createDiv("rs-tag-list");
+    const tagAddInput = tagEditor.createEl("input", {
+      cls: "rs-tag-add-input",
+      attr: { type: "text", placeholder: "태그 추가", "aria-label": "태그 추가" }
+    });
+    const renderTags = () => {
+      tagList.empty();
+      for (const t of currentTags) {
+        const pill = tagList.createSpan("rs-tag-pill");
+        const linkBtn = pill.createEl("button", {
+          cls: "rs-tag-link",
+          attr: { type: "button", title: "#" + t },
+          text: "#" + t
+        });
+        linkBtn.onclick = async () => {
+          const lib = await p.open();
+          lib?.change?.({ ...initialFilter(), query: "#" + t });
+        };
+        const delBtn = pill.createEl("button", {
+          cls: "rs-tag-del",
+          attr: { type: "button", title: "태그 삭제", "aria-label": "태그 삭제" }
+        });
+        setIcon(delBtn, "x");
+        delBtn.onclick = e => {
+          e.preventDefault();
+          e.stopPropagation();
+          currentTags = currentTags.filter(item => item !== t);
+          renderTags();
+          if (!currentTags.length) revealedKeys.delete("__tags");
+          syncExtrasLayout();
+          dirty = true;
+          void persist({});
+        };
+      }
+    };
+    const commitTagDraft = (foldIfEmpty = false) => {
+      const incoming = tags(tagAddInput.value);
+      tagAddInput.value = "";
+      if (incoming.length) {
+        const merged = [...currentTags];
+        const seen = new Set(merged.map(x => x.toLowerCase()));
+        let changed = false;
+        for (const t of incoming) {
+          const clean = t.replace(/^#+/, "").trim();
+          if (!clean || seen.has(clean.toLowerCase())) continue;
+          seen.add(clean.toLowerCase());
+          merged.push(clean);
+          changed = true;
+        }
+        if (changed) {
+          currentTags = merged;
+          renderTags();
+          syncExtrasLayout();
+          dirty = true;
+          void persist({});
+          return;
+        }
+      }
+      if (foldIfEmpty && !currentTags.length) {
+        revealedKeys.delete("__tags");
+        syncExtrasLayout();
+      }
+    };
+    tagAddInput.addEventListener("keydown", e => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === "Enter" || e.key === ",") {
+        e.preventDefault();
+        e.stopPropagation();
+        commitTagDraft(false);
+      } else if (e.key === "Backspace" && !tagAddInput.value && currentTags.length) {
+        e.preventDefault();
+        currentTags = currentTags.slice(0, -1);
+        renderTags();
+        syncExtrasLayout();
+        dirty = true;
+        void persist({});
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        tagAddInput.value = "";
+        tagAddInput.blur();
+        if (!currentTags.length) {
+          revealedKeys.delete("__tags");
+          syncExtrasLayout();
+        }
+      }
+    });
+    tagAddInput.addEventListener("blur", () => {
+      setTimeout(() => commitTagDraft(true), 0);
+    });
+    tagEditor.addEventListener("click", e => {
+      if (e.target === tagEditor || e.target === tagList) tagAddInput.focus();
+    });
+    renderTags();
+
     const reviewInput = field(metaRow, { label: "다시 볼 날짜", type: "date" }, currentRow.review || "");
     const reviewWrap = reviewInput.parentElement;
+    reviewWrap.addClass("rs-field-review");
     const syncReviewEmpty = () => reviewInput.classList.toggle("rs-date-empty", !reviewInput.value);
     syncReviewEmpty();
     reviewInput.addEventListener("input", syncReviewEmpty);
-    reviewInput.addEventListener("change", syncReviewEmpty);
+    reviewInput.addEventListener("change", () => {
+      syncReviewEmpty();
+      if (!reviewInput.value.trim()) {
+        revealedKeys.delete("__review");
+        syncExtrasLayout();
+      }
+    });
+    reviewInput.addEventListener("blur", () => {
+      if (!reviewInput.value.trim() && !currentRow.review) {
+        revealedKeys.delete("__review");
+        syncExtrasLayout();
+      }
+    });
 
     const reviewQuick = reviewWrap.createDiv("rs-review-quick");
     const quickReviewChoices = [
@@ -760,18 +817,42 @@ class DocSheetController {
     ];
     for (const [labelText, getDay] of quickReviewChoices) {
       const qbtn = reviewQuick.createEl("button", {
-        cls: "rs-review-qbtn",
+        cls: labelText === "해제" ? "rs-review-qbtn is-clear" : "rs-review-qbtn",
         text: labelText,
         attr: { type: "button" }
       });
       qbtn.onclick = e => {
         e.preventDefault();
         e.stopPropagation();
-        reviewInput.value = getDay();
+        const nextVal = getDay();
+        reviewInput.value = nextVal;
         syncReviewEmpty();
+        if (!nextVal) {
+          revealedKeys.delete("__review");
+          syncExtrasLayout();
+          if (currentRow.review || dirty) {
+            dirty = true;
+            void persist({});
+          }
+          return;
+        }
         dirty = true;
         void persist({});
       };
+    }
+
+    if (extrasGrid) {
+      extrasGrid.addEventListener("focusout", e => {
+        const wrap = e.target?.closest?.(".rs-field");
+        if (!wrap || (e.relatedTarget && wrap.contains(e.relatedTarget))) return;
+        for (const def of allExtraDefs) {
+          if (fieldWraps.get(def.key) === wrap && !isFieldPopulated(def.key)) {
+            revealedKeys.delete(def.key);
+            syncExtrasLayout();
+            break;
+          }
+        }
+      });
     }
 
     const chipBar = bodyWrap.createDiv("rs-doc-chip-bar");
@@ -913,7 +994,7 @@ class DocSheetController {
       target?.focus?.();
     };
 
-    const syncExtrasLayout = () => {
+    var syncExtrasLayout = () => {
       for (const def of allExtraDefs) {
         const wrap = fieldWraps.get(def.key);
         if (!wrap) continue;
@@ -922,7 +1003,7 @@ class DocSheetController {
       }
       if (extrasGrid) syncGridSpans(extrasGrid);
 
-      const tagsActive = revealedKeys.has("__tags") || Boolean(tagInput.value.trim());
+      const tagsActive = revealedKeys.has("__tags") || currentTags.length > 0;
       const reviewActive = revealedKeys.has("__review") || Boolean(reviewInput.value.trim());
       tagWrap.toggleClass("rs-field-dormant", !tagsActive);
       reviewWrap.toggleClass("rs-field-dormant", !reviewActive);
@@ -957,7 +1038,7 @@ class DocSheetController {
         chip.onclick = () => {
           revealedKeys.add("__tags");
           syncExtrasLayout();
-          tagInput.focus();
+          tagAddInput.focus();
         };
       }
 
@@ -972,6 +1053,58 @@ class DocSheetController {
           syncExtrasLayout();
           reviewInput.focus();
         };
+      }
+
+      if (isDaily) {
+        const noteDay = currentRow.fields?.day || (currentRow.title || "").slice(0, 10);
+        const isRecentDaily = /^\d{4}-\d{2}-\d{2}$/.test(noteDay) && noteDay >= localDay(-1);
+        if (isRecentDaily) {
+          const carryInfo = findCarryoverInfo ? findCarryoverInfo(p, currentRow) : { source: null, tasks: [], allOpenKeys: [] };
+          if (carryInfo.tasks.length) {
+            const cBtn = chipBar.createEl("button", {
+              cls: "rs-doc-add-chip rs-doc-ctx-chip",
+              attr: { type: "button", title: "최근 일지의 미완료 할 일 가져오기" },
+              text: `최근 미완료 +${carryInfo.tasks.length}`
+            });
+            cBtn.onclick = async () => {
+              const payloads = carryInfo.tasks.map(t => ({ text: t.cleanText || t.rawText, priority: t.priority, due: t.due }));
+              let added = 0;
+              await mutateFile(raw => {
+                const m = /^(\ufeff?---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$))/.exec(raw);
+                const prefix = m ? m[1] : "";
+                const content = m ? raw.slice(m[1].length) : raw;
+                const before = extractTasks(content, { includeDone: true }).length;
+                const nextBody = appendTasksToBody(content, payloads, { dedupe: true });
+                const after = extractTasks(nextBody, { includeDone: true }).length;
+                added = Math.max(0, after - before);
+                return prefix + nextBody;
+              });
+              if (carryInfo.source) {
+                markCarryoverImported(currentRow.path, carryInfo.source.row.path, carryInfo.source.day, carryInfo.allOpenKeys);
+              }
+              this.refreshCarryover();
+              new Notice(added ? `최근 일지의 미완료 할 일 ${added}개를 가져왔습니다.` : "이미 모두 반영되어 있습니다.");
+            };
+          }
+        }
+        const hasNoise = detectLegacyTemplateNoise(currentRow?.raw || currentRow?.body || "").hasNoise;
+        if (hasNoise) {
+          const clBtn = chipBar.createEl("button", {
+            cls: "rs-doc-add-chip rs-doc-ctx-chip is-clean",
+            attr: { type: "button", title: "오래된 템플릿 코드 정리" },
+            text: "템플릿 정리"
+          });
+          clBtn.onclick = async () => {
+            let cleaned = false;
+            await mutateFile(raw => {
+              const next = cleanLegacyTemplateNoise(raw);
+              if (next === raw) return raw;
+              cleaned = true;
+              return next;
+            });
+            new Notice(cleaned ? "오래된 템플릿 코드를 정리했습니다." : "정리할 템플릿 코드가 없습니다.");
+          };
+        }
       }
 
       const dormantDeep = deepExpertDefs.filter(def => {
@@ -1112,13 +1245,15 @@ class DocSheetController {
         const urlBtn = el.parentElement?.querySelector?.(".rs-url-open");
         if (urlBtn) urlBtn.disabled = !/^https?:\/\//i.test((el.value || "").trim());
       }
-      const nextTags = saved.tags.join(", ");
-      if (tagInput.value !== nextTags) tagInput.value = nextTags;
+      const nextTags = Array.isArray(saved.tags) ? saved.tags : [];
+      if (nextTags.join("\0") !== currentTags.join("\0")) {
+        currentTags = [...nextTags];
+        renderTags();
+      }
       if (reviewInput.value !== (saved.review || "")) reviewInput.value = saved.review || "";
       syncReviewEmpty();
       syncDateNav(saved);
       syncTaskPill(saved.body);
-      syncCtxQuick(saved);
       noteTaskPanel?.update(saved);
       syncExtrasLayout();
       updateMetric();
@@ -1137,7 +1272,7 @@ class DocSheetController {
         ...currentRow,
         ...patch,
         fields,
-        tags: tags(tagInput.value),
+        tags: [...currentTags],
         review: reviewInput.value
       };
       if (Object.prototype.hasOwnProperty.call(patch, extraHeader)) {
@@ -1270,12 +1405,12 @@ class DocSheetController {
     });
 
     bodyWrap.addEventListener("input", e => {
-      if (e.target === taskAddInput || e.target?.closest?.(".rs-tp, .rs-doc-props-tray")) return;
+      if (e.target === taskAddInput || e.target?.closest?.(".rs-tp, .rs-doc-props-tray, .rs-tag-editor")) return;
       updateMetric();
       schedule();
     });
     bodyWrap.addEventListener("change", e => {
-      if (e.target === taskAddInput || e.target?.closest?.(".rs-tp, .rs-doc-props-tray")) return;
+      if (e.target === taskAddInput || e.target?.closest?.(".rs-tp, .rs-doc-props-tray, .rs-tag-editor")) return;
       syncExtrasLayout();
       updateMetric();
       dirty = true;
@@ -1288,7 +1423,7 @@ class DocSheetController {
     });
     bodyWrap.addEventListener("keydown", e => {
       if (e.isComposing || e.keyCode === 229) return;
-      if (e.target?.closest?.(".rs-tp, .rs-doc-props-tray")) return;
+      if (e.target?.closest?.(".rs-tp, .rs-doc-props-tray, .rs-tag-editor")) return;
       const target = e.target;
       if (e.key === "Escape") {
         e.preventDefault();

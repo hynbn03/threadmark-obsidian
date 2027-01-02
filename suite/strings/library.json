@@ -1362,5 +1362,9 @@
   "사용할 수 없는 속성 이름입니다.": "Invalid property name.",
   "이미 있는 속성입니다.": "That property already exists.",
   "문서 속성 편집": "Edit document properties",
-  "문서 속성 추가": "Add document property"
+  "문서 속성 추가": "Add document property",
+  "폴더 이동 · ": "Move folder · ",
+  "태그 추가": "Add tag",
+  "태그 삭제": "Remove tag",
+  "정렬 방식 선택": "Choose sort order"
 }

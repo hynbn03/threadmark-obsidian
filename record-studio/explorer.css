@@ -50,17 +50,21 @@
 .rs-ex-actions-bar {
   margin-top: 8px;
   padding: 6px 0;
-  flex-wrap: wrap;
-  gap: 5px;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 4px;
   border-top: 1px solid var(--rs-rule);
 }
 .rs-ex-actions-bar button.rs-action {
-  min-height: 30px;
-  padding: 4px 8px;
-  font-size: 12px;
+  min-height: 26px;
+  padding: 3px 6px;
+  font-size: 11.5px;
+  gap: 3px;
   background: var(--background-secondary);
   border: 1px solid var(--rs-rule);
   border-radius: 6px;
+  white-space: nowrap;
+  flex: 0 0 auto;
 }
 .rs-ex-actions-bar button.rs-action:hover {
   border-color: color-mix(in srgb, var(--rs-key) 45%, var(--rs-rule));
@@ -71,16 +75,34 @@
   color: var(--rs-key);
   font-weight: 600;
 }
-.rs-ex-sort {
+button.rs-ex-sort-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   margin-inline-start: auto;
-  height: 30px;
-  padding-inline: 8px 24px;
-  font-size: 12px;
-  color: var(--text-normal);
-  background-color: var(--background-secondary);
+  height: 26px;
+  padding: 0 7px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  background: transparent;
   border: 1px solid var(--rs-rule);
   border-radius: 6px;
+  box-shadow: none;
   cursor: pointer;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+button.rs-ex-sort-btn:hover {
+  color: var(--text-normal);
+  background: var(--background-modifier-hover);
+}
+.rs-ex-sort-icon {
+  display: inline-flex;
+  opacity: 0.78;
+}
+.rs-ex-sort-icon svg {
+  width: 12px;
+  height: 12px;
 }
 .rs-ex-status, .rs-ex-pages {
   padding: 12px 6px 8px;

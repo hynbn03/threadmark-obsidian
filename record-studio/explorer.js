@@ -641,16 +641,28 @@ class Explorer extends ItemView {
     control(bar, "new-note", "file-plus-2", "여기에 새 노트", () => this.createNoteIn(path), "새 노트");
     const org = control(bar, "organize", "check-square", "정리", () => this.toggleOrganize(), "정리");
     org.ariaPressed = String(this.organizing);
-    const select = bar.createEl("select", { cls: "rs-ex-sort", attr: { "aria-label": "정렬" } });
-    for (const [value, text] of sorts) {
-      const opt = select.createEl("option", { value, text });
-      if (value === this.state.sort) opt.selected = true;
-    }
-    select.onchange = () => {
-      this.state.sort = select.value;
-      this.state.page = 0;
-      this.pages.clear();
-      this.draw();
+    const currentSort = sorts.find(([v]) => v === this.state.sort)?.[1] || sorts[0][1];
+    const sortBtn = bar.createEl("button", {
+      cls: "rs-ex-sort-btn",
+      attr: { type: "button", "aria-haspopup": "menu", "aria-label": "정렬 방식 선택", title: "정렬 방식 선택" }
+    });
+    setIcon(sortBtn.createSpan({ cls: "rs-ex-sort-icon", attr: { "aria-hidden": "true" } }), "arrow-up-down");
+    sortBtn.createSpan({ text: currentSort });
+    sortBtn.onclick = e => {
+      const menu = new Menu();
+      for (const [value, text] of sorts) {
+        menu.addItem(item => item
+          .setTitle(text)
+          .setChecked(value === this.state.sort)
+          .onClick(() => {
+            if (value === this.state.sort) return;
+            this.state.sort = value;
+            this.state.page = 0;
+            this.pages.clear();
+            this.draw();
+          }));
+      }
+      menu.showAtMouseEvent(e);
     };
   }
 
