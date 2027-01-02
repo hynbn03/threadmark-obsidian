@@ -219,8 +219,8 @@ button.rs-doc-quick-pill.is-clean {
 .rs-doc-top {
   display: flex;
   align-items: center;
-  gap: 6px;
-  flex-wrap: nowrap;
+  gap: 4px 6px;
+  flex-wrap: wrap;
   min-width: 0;
 }
 
@@ -253,9 +253,9 @@ button.rs-doc-quick-pill.is-clean {
   gap: 4px;
   padding: 3px 6px;
   height: 26px;
-  max-width: 140px;
+  max-width: 150px;
   min-width: 0;
-  flex: 0 1 auto;
+  flex: 0 0 auto;
   border-radius: var(--radius-s, 6px);
   border: 0;
   background: transparent;
@@ -304,6 +304,10 @@ button.rs-doc-quick-pill.is-clean {
   color: var(--rs-dim);
   margin-right: auto;
   transition: opacity 160ms ease, color 160ms ease;
+}
+
+.rs-doc-status:empty {
+  display: none;
 }
 
 .rs-doc-actions {
